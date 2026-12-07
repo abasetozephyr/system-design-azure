@@ -18,7 +18,7 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
-`npm run build` writes a static site to `dist/`; `npm run preview` serves that build. In this app, a published preview runs the same build — the repository is built from its root, and `vite.config.ts` points Vite at `rate-limiter/simulator/`.
+`npm run build` writes a static site to `dist/`; `npm run preview` serves that build. In this app, a published preview runs the same build: the repository's root holds `index.html`, which loads the lab from `rate-limiter/simulator/src/main.tsx`, so a hosted preview builds and serves it without moving any source.
 
 What to try first: press **Steady fleet**, watch the charts for ten seconds, then drag **Tenant rate** below **Decisions per second** and watch the red band grow while the origin rate stays flat. That is the limiter doing its job.
 
