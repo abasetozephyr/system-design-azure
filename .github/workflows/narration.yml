@@ -1,0 +1,138 @@
+name: narration
+
+# Speaks the design docs: plan counts and fans out, one shard speaks an episode,
+# assemble writes the MP3s, the manifest and the feed, and commits them. Run it
+# by hand from the Actions tab; a rerun only speaks segments that changed.
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: Voice to speak with
+        type: choice
+        options: [onyx, alloy, echo, fable, nova, shimmer]
+        default: onyx
+      docs:
+        description: Collection to render, or all
+        default: all
+      force:
+        description: Speak every segment again, ignoring the cache
+        type: boolean
+        default: false
+      site:
+        description: Absolute base URL the feed's links point at
+        default: https://system-design-azure-tkq3--preview.freemilk.app
+
+concurrency:
+  group: narration
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the pipeline
+        run: node --test narration/
+
+      - name: Count the episodes
+        id: plan
+        env:
+          VOICE: ${{ inputs.voice }}
+          DOCS: ${{ inputs.docs }}
+        run: >-
+          node narration/plan.mjs --stats --voice "$VOICE" --docs "$DOCS"
+          --github-output "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: narration-manifest
+          path: narration/manifest.json
+          if-no-files-found: error
+
+  narrate:
+    needs: plan
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/cache@v4
+        with:
+          path: narration/.cache
+          key: narration-${{ inputs.voice }}-${{ matrix.episode }}
+          restore-keys: |
+            narration-${{ inputs.voice }}-
+
+      - name: Speak one episode
+        env:
+          EPISODE: ${{ matrix.episode }}
+          VOICE: ${{ inputs.voice }}
+          FORCE: ${{ inputs.force }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: >-
+          node narration/speak.mjs --episode "$EPISODE" --voice "$VOICE"
+          --force "$FORCE" --cache narration/.cache --out narration/.out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio-${{ strategy.job-index }}
+          path: narration/.out
+          if-no-files-found: error
+
+  assemble:
+    needs: narrate
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: narration/.out
+          pattern: audio-*
+          merge-multiple: true
+
+      - name: Concat, manifest and feed
+        env:
+          SITE: ${{ inputs.site }}
+          VOICE: ${{ inputs.voice }}
+        run: >-
+          node narration/assemble.mjs --segments narration/.out --out public
+          --site "$SITE" --voice "$VOICE"
+
+      - name: Commit the audio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public
+          if git diff --cached --quiet; then
+            echo "no audio changed"
+          else
+            git commit -m "$(cat narration/.out/summary.txt)"
+            git push
+          fi

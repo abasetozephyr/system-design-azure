@@ -84,7 +84,8 @@ paragraph.
 | `narration/speak.mjs` | One episode: for each segment, a cache hit copies, a miss calls `POST /v1/audio/speech` (model, voice, input, `response_format: mp3`) with retries and backoff on 429/5xx, then writes `narration/.cache/<hash>.mp3`. |
 | `narration/assemble.mjs` | `ffmpeg` concat per episode (`-c:a copy`, re-encode fallback), `ffprobe` durations, section start offsets, writes `public/audio/**`, `public/audio/manifest.json` and `public/feed.xml`. |
 
-The manifest the site reads, published at `public/audio/manifest.json`:
+The manifest the site reads, published at `public/audio/manifest.json`; `file` is
+relative to the manifest itself, which is how the page and the feed resolve it:
 
 ```json
 {
@@ -95,7 +96,7 @@ The manifest the site reads, published at `public/audio/manifest.json`:
       "episodes": [
         { "id": "rate-limiter/08-the-state-layer",
           "title": "The state layer", "section": "8",
-          "audio": "audio/rate-limiter/08-the-state-layer.mp3",
+          "file": "rate-limiter/08-the-state-layer.mp3",
           "bytes": 8123456, "seconds": 987.4,
           "marks": [ { "label": "8.1 Key space", "at": 12.0 } ] } ] } ] }
 ```
@@ -146,7 +147,7 @@ description), one item per episode, containing `itunes:season` (collection) and 
 (order), `guid` = episode id (`isPermaLink="false"`), `enclosure` = absolute MP3 URL, byte length
 and `itunes:duration`, `pubDate` ascending with the reading order, a short description naming the
 sections, `itunes:explicit` false, category Technology. The base URL comes from `--site`, default
-`https://system-design-azure--preview.freemilk.app`.
+`https://system-design-azure-tkq3--preview.freemilk.app`.
 
 ## 7. Entry points and housekeeping
 
@@ -176,8 +177,8 @@ sections, `itunes:explicit` false, category Technology. The base URL comes from 
 - Verbatim, as chosen: §2, §3 and §8 of the design docs are mostly tables, so those episodes are
   thin and lean on the merged neighbour; if that reads badly the fix is one option away (a rewrite
   pass with an LLM before TTS) but it changes the cost and the content.
-- The preview slug `system-design-azure--preview.freemilk.app` is assumed; if the preview's host
-  differs, the run's `site` input sets the feed's base and nothing else changes.
+- The preview's host is `system-design-azure-tkq3--preview.freemilk.app`; if it ever changes, the
+  run's `site` input sets the feed's base and nothing else needs touching.
 - Adding a feed URL by hand is not offered by Apple Podcasts on iOS (it is on a Mac); on the phone
   the reliable offline route is the page's download links into Files, or Overcast / Pocket Casts.
   Worth confirming on the first episode that playback from the page continues with the screen off in

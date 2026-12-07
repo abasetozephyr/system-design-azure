@@ -1,0 +1,31 @@
+name: narration check
+
+# The pipeline's own check: the segmenter's tests and the estimate, on every
+# change to it. No key, no audio, a few seconds.
+on:
+  push:
+    paths:
+      - narration/**
+      - .github/workflows/narration-check.yml
+  pull_request:
+    paths:
+      - narration/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test the segmenter
+        run: node --test narration/
+
+      - name: Count the episodes
+        run: node narration/plan.mjs --stats
