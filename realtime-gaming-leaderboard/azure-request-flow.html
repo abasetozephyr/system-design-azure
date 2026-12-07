@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure request flow — real-time gaming leaderboard</title>
+<style>
+  :root{
+    --bg:#0a0f1e; --bg2:#0e1529; --panel:#111a31; --panel2:#16203b;
+    --line:#28365c; --text:#e9efff; --muted:#8fa2cc; --dim:#5c6d93;
+    --accent:#5ac8fa; --danger:#ff7a7a;
+    --k-client:#8f9bea; --k-edge:#4c8dff; --k-gw:#8b7bf0; --k-compute:#22b8a6;
+    --k-data:#f0a13a; --k-async:#b46bf0; --k-id:#3ec8e0; --k-ops:#7f8ba8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 700px at 60% -10%, #14213f 0%, var(--bg) 60%);
+    color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:rgba(10,15,30,.85); backdrop-filter:blur(8px);
+  }
+  .brand{display:flex; align-items:baseline; gap:10px}
+  .brand strong{font-size:15px; letter-spacing:.2px}
+  .brand span{color:var(--muted); font-size:12px}
+  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  button{
+    font:inherit; font-size:12.5px; color:var(--text); background:var(--panel2);
+    border:1px solid var(--line); border-radius:9px; padding:6px 11px; cursor:pointer;
+  }
+  button:hover{border-color:#41619e; background:#1b2745}
+  button.on{background:#1d3a63; border-color:#3f7fd0; color:#cfe6ff}
+  .counter{color:var(--muted); font-size:12px; min-width:56px; text-align:center}
+  .app{flex:1; min-height:0; display:grid; grid-template-columns:240px minmax(0,1fr) 380px}
+  aside{overflow:auto; background:var(--bg2); border-color:var(--line)}
+  #scenarios{border-right:1px solid var(--line); padding:14px 12px}
+  #panel{border-left:1px solid var(--line); padding:14px 14px 28px}
+  .eyebrow{font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:4px}
+  h2{font-size:13px; margin:0 0 6px}
+  h3{font-size:12.5px; margin:0 0 8px}
+  .muted{color:var(--muted); font-size:12px; margin:0 0 10px}
+  .scen{
+    display:block; width:100%; text-align:left; margin-bottom:6px; padding:8px 10px;
+    background:transparent; border:1px solid transparent; border-radius:9px; cursor:pointer; color:var(--text);
+  }
+  .scen:hover{background:var(--panel)}
+  .scen.active{background:var(--panel2); border-color:#3f7fd0}
+  .scen b{display:block; font-size:12.5px; font-weight:600}
+  .scen i{display:block; font-size:11px; color:var(--muted); font-style:normal; margin-top:2px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px}
+  .stephead{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); margin:2px 0 6px}
+  .stephead b{color:var(--accent); font-size:12px; font-weight:600}
+  #stepTitle{font-size:14px; margin:0 0 6px}
+  #stepText{font-size:12.5px; color:#c8d5f0; margin:0 0 10px}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+  .chip{font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--muted)}
+  .chip b{color:var(--text); font-weight:600}
+  .chip.warn{border-color:#6b3d3d; color:#ffb3b3; background:#2a1a1a}
+  .kv{display:grid; grid-template-columns:74px 1fr; gap:4px 10px; font-size:12px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0; color:#cdd9f2}
+  .bar{display:grid; grid-template-columns:16px 1fr 58px; gap:8px; align-items:center; font-size:11px; margin-bottom:4px; color:var(--muted)}
+  .bar .track{height:8px; background:#0b1226; border-radius:6px; overflow:hidden; border:1px solid #1b2848}
+  .bar .fill{display:block; height:100%; background:linear-gradient(90deg,#2f6fbb,#5ac8fa)}
+  .bar.cur .fill{background:linear-gradient(90deg,#9a5a2a,#f0a13a)}
+  .bar .v{text-align:right; color:#b9c8e6}
+  .canvaswrap{position:relative; min-width:0; min-height:0; overflow:hidden}
+  svg{width:100%; height:100%; display:block; touch-action:none; cursor:grab}
+  svg:active{cursor:grabbing}
+  .zoom{position:absolute; left:12px; bottom:12px; display:flex; gap:6px}
+  .legend{position:absolute; right:12px; bottom:12px; display:flex; flex-wrap:wrap; gap:4px 10px; max-width:70%;
+    font-size:10.5px; color:var(--dim); background:rgba(10,15,30,.7); padding:6px 9px; border-radius:9px; border:1px solid var(--line)}
+  .legend i{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px}
+  .edge{fill:none; stroke:#2b3a60; stroke-width:1.7; opacity:.55}
+  .edge.k-data{stroke:#6b4a2a}
+  .edge.k-async{stroke:#5a3a7a}
+  .edge.k-side{stroke:#2a3552; stroke-dasharray:4 5}
+  .edge.off{opacity:.1}
+  .edge.on{stroke:var(--accent); stroke-width:2.8; opacity:1; stroke-dasharray:8 8; animation:flow .85s linear infinite}
+  .edge.on.rev{animation-direction:reverse}
+  .edge.on.k-async{stroke:#c58bff}
+  .edge.on.k-side{stroke:#8fb0ff; stroke-dasharray:4 6}
+  @keyframes flow{from{stroke-dashoffset:0} to{stroke-dashoffset:-16}}
+  .edgeLabel{font-size:9.5px; fill:#6d80a8; text-anchor:middle}
+  .node{cursor:pointer}
+  .node rect{fill:var(--k); fill-opacity:.1; stroke:var(--k); stroke-opacity:.55; stroke-width:1.2; transition:opacity .15s}
+  .node text{text-anchor:middle; fill:#e9efff; font-size:13.5px; font-weight:600; pointer-events:none}
+  .node .sub{fill:#93a4cc; font-size:10.5px; font-weight:400}
+  .node.dim{opacity:.26}
+  .node.on rect{fill-opacity:.26; stroke-opacity:1; stroke-width:2.2; filter:drop-shadow(0 0 10px var(--k))}
+  .node.sel rect{stroke:#ffffff; stroke-opacity:.9}
+  .k-client{--k:var(--k-client)} .k-edge{--k:var(--k-edge)} .k-gw{--k:var(--k-gw)}
+  .k-compute{--k:var(--k-compute)} .k-data{--k:var(--k-data)} .k-async{--k:var(--k-async)}
+  .k-id{--k:var(--k-id)} .k-ops{--k:var(--k-ops)}
+  input[type=range]{width:100%; accent-color:#5ac8fa; margin:4px 0 8px}
+  .big{font-size:18px; font-weight:600; color:#dfeaff}
+  .row{display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:3px 0}
+  .row b{color:var(--text); font-weight:600}
+  code{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:#a9c4ea; background:#0b1226; padding:1px 5px; border-radius:5px}
+  @media (max-width:1180px){
+    .app{grid-template-columns:1fr; grid-template-rows:minmax(360px,52vh) auto auto}
+    #scenarios{order:2; border-right:none; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr; gap:6px}
+    #scenarios .eyebrow, #scenarios .legendbox{grid-column:1/-1}
+    #panel{order:3; border-left:none; border-top:1px solid var(--line)}
+    .canvaswrap{order:1}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure request flow</strong><span>real-time gaming leaderboard · 5M DAU</span></div>
+  <div class="toolbar">
+    <button id="restart">Restart</button>
+    <button id="prev">Prev</button>
+    <button id="play">Play</button>
+    <button id="next">Next</button>
+    <span class="counter" id="counter">1 / 1</span>
+  </div>
+</header>
+
+<div class="app">
+  <aside id="scenarios">
+    <div class="eyebrow">Scenarios</div>
+    <div id="scenList"></div>
+    <div class="eyebrow" style="margin-top:14px">Legend</div>
+    <div class="legendbox" style="font-size:11px; color:var(--muted); line-height:1.9">
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-client);margin-right:6px"></i>Player client</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-edge);margin-right:6px"></i>Edge / CDN</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-gw);margin-right:6px"></i>Gateway</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-compute);margin-right:6px"></i>Compute</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-data);margin-right:6px"></i>Data</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-async);margin-right:6px"></i>Async pipeline</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-id);margin-right:6px"></i>Identity</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-ops);margin-right:6px"></i>Ops / platform</div>
+    </div>
+  </aside>
+
+  <div class="canvaswrap">
+    <svg id="canvas" viewBox="0 0 1820 960" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <marker id="arw-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#3a4c74"></path>
+        </marker>
+        <marker id="arw-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#5ac8fa"></path>
+        </marker>
+      </defs>
+      <g id="world">
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+    <div class="zoom">
+      <button id="zin">+</button>
+      <button id="zout">−</button>
+      <button id="fit">Fit</button>
+    </div>
+    <div class="legend">Scroll to zoom · drag to pan · click a resource · ← → to step</div>
+  </div>
+
+  <aside id="panel">
+    <div class="card">
+      <div class="eyebrow" id="scEyebrow">Scenario</div>
+      <h2 id="scTitle"></h2>
+      <p class="muted" id="scSummary"></p>
+      <div class="stephead"><span id="stepIndex"></span><b id="stepCum"></b></div>
+      <h3 id="stepTitle"></h3>
+      <p id="stepText"></p>
+      <div class="chips" id="chips"></div>
+      <dl class="kv" id="kv"></dl>
+    </div>
+
+    <div class="card">
+      <h3>Latency budget</h3>
+      <div id="budget"></div>
+    </div>
+
+    <div class="card" id="resourceCard">
+      <h3>Resource</h3>
+      <p class="muted">Click any node in the diagram to inspect the Azure service behind it.</p>
+    </div>
+
+    <div class="card">
+      <h3>Capacity what-if</h3>
+      <p class="muted">Origin requests per second after edge caching. Drag to see what the architecture has to absorb.</p>
+      <input type="range" id="rps" min="1000" max="40000" step="500" value="3125">
+      <div class="big"><span id="rpsOut">3,125</span> <span style="font-size:12px;color:var(--muted)">req/s at the origin</span></div>
+      <div class="row"><span>Read replicas (800 rps each, floor 6)</span><b id="repOut"></b></div>
+      <div class="row"><span>Redis ops/s (reads ×2 + writes)</span><b id="opsOut"></b></div>
+      <div class="row"><span>Redis shards (40k ops/s each)</span><b id="shardOut"></b></div>
+      <div class="row"><span>Write rps (≈1.1× reads)</span><b id="wrOut"></b></div>
+      <div class="row"><span>Egress at the API tier</span><b id="egOut"></b></div>
+      <div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+        <span>Indicative run cost</span><b id="costOut"></b>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Illustrative model, not a quote. Verify SKUs and prices on the Azure pricing calculator.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var NODES = [
+    { id:"client", x:40, y:300, w:210, h:150, kind:"client",
+      title:["Game clients"], sub:["Web · mobile · in-game","(not Azure)"] },
+    { id:"entra", x:320, y:110, w:250, h:120, kind:"id",
+      title:["Entra External ID"], sub:["OIDC tokens · scopes","15 min access tokens"] },
+    { id:"frontdoor", x:320, y:300, w:250, h:150, kind:"edge",
+      title:["Azure Front Door"], sub:["Premium · WAF · DDoS","anycast POP + edge cache"] },
+    { id:"apim", x:620, y:300, w:240, h:150, kind:"gw",
+      title:["API Management"], sub:["Standard v2 · internal","JWT · quotas · rate limits"] },
+    { id:"readapi", x:910, y:110, w:240, h:130, kind:"compute",
+      title:["Leaderboard Read API"], sub:["Container Apps · 6–80","cache-aside · single-flight"] },
+    { id:"writeapi", x:910, y:290, w:240, h:130, kind:"compute",
+      title:["Score Submit API"], sub:["Container Apps · 4–40","idempotency · outbox"] },
+    { id:"live", x:910, y:470, w:240, h:130, kind:"compute",
+      title:["Live Updates API"], sub:["Container Apps · Web PubSub","opt-in board subscription"] },
+    { id:"redis", x:1200, y:110, w:250, h:150, kind:"data",
+      title:["Azure Managed Redis"], sub:["sorted sets · zone redundant","2 shards · 30k ops/s"] },
+    { id:"pg", x:1200, y:300, w:250, h:150, kind:"data",
+      title:["PostgreSQL Flexible"], sub:["General Purpose · zone HA","system of record · PITR"] },
+    { id:"eh", x:1200, y:490, w:250, h:120, kind:"async",
+      title:["Event Hubs"], sub:["32 partitions · key boardId","score events · capture"] },
+    { id:"reset", x:1500, y:110, w:240, h:120, kind:"ops",
+      title:["Season reset job"], sub:["Container Apps Job","cron Mon 00:00 UTC"] },
+    { id:"sb", x:1500, y:280, w:240, h:120, kind:"async",
+      title:["Service Bus"], sub:["retry queue + DLQ","replay after a fix"] },
+    { id:"worker", x:1500, y:450, w:240, h:150, kind:"async",
+      title:["Rank updater"], sub:["Container Apps · 4–40","batched max-wins Lua"] },
+    { id:"kv", x:320, y:520, w:250, h:110, kind:"ops",
+      title:["Key Vault"], sub:["secrets · rotation","private endpoint only"] },
+    { id:"obs", x:620, y:520, w:240, h:130, kind:"ops",
+      title:["App Insights + Logs"], sub:["SLIs · KQL · alerts","OpenTelemetry traces"] },
+    { id:"storage", x:910, y:650, w:240, h:110, kind:"ops",
+      title:["Blob Storage"], sub:["hourly snapshots","archive · lifecycle"] },
+    { id:"acr", x:320, y:760, w:250, h:110, kind:"ops",
+      title:["Container Registry"], sub:["images · scanning","private endpoint"] },
+    { id:"git", x:620, y:760, w:240, h:110, kind:"ops",
+      title:["GitHub Actions"], sub:["OIDC · no stored secrets","build → scan → deploy"] }
+  ];
+
+  var INFO = {
+    client: { service:"Game clients", tier:"players, not Azure",
+      role:["Web portal, mobile app and the in-game SDK","All reads go to a custom domain fronted by Front Door","Writes send an Idempotency-Key so a retry cannot double-count"],
+      scale:"Client-side caching of 5 s + ETag revalidation keeps origin load down.",
+      fail:"A client retry loop is the most common self-inflicted outage: 30 writes/min per player is enforced at the gateway.",
+      doc:"§5, §6" },
+    entra: { service:"Microsoft Entra External ID", tier:"pay-as-you-go",
+      role:["Issues short-lived OIDC access tokens with scopes","sub = playerId, so every service has a trusted identity","No shared secret between the game and the leaderboard"],
+      scale:"Token validation is stateless; APIM caches signing keys.",
+      fail:"Key rotation and clock skew are the two failure modes; both are handled by refresh-ahead and a 5 min skew window.",
+      doc:"§14.1" },
+    frontdoor: { service:"Azure Front Door Premium", tier:"Premium (WAF + Private Link origins)",
+      role:["Anycast POPs terminate TLS near the player","WAF managed + bot rules, DDoS protection, geo filters","Edge cache absorbs 85% of reads (TTL 5 s, stale-while-revalidate 30 s)","Origin groups with health probes and failover"],
+      scale:"Adds capacity automatically; per-IP rate limits keep a flood from becoming a bill.",
+      fail:"A POP incident slows one region; the origin group and DNS move traffic. A fragmented cache key silently doubles origin load, so alert on origin rps.",
+      doc:"§12.1, §14.4" },
+    apim: { service:"API Management", tier:"Standard v2, internal VNet",
+      role:["Validates JWT (issuer, audience, exp, scope)","Per-player quotas and rate limits with Retry-After","Routes to Container Apps revisions, 10% canary splits","WebSocket passthrough for the live channel"],
+      scale:"One unit handles the request volume; scale by units, not by adding hop latency.",
+      fail:"A unit failure is covered by a second origin in the Front Door origin group; policies must fail closed on auth, open on cache hints.",
+      doc:"§6.1, §12.3" },
+    readapi: { service:"Leaderboard Read API", tier:"Container Apps · 6–80 replicas",
+      role:["Cache-aside reads from Redis sorted sets","Single-flight rebuild when a board is missing","Stale-while-revalidate, then snapshot, then fail","Serves ETag + short Cache-Control for the edge"],
+      scale:"KEDA on concurrent HTTP requests (40 per replica); the floor of 6 keeps a spike from outrunning the scaler.",
+      fail:"Without single-flight, a TTL expiry turns 20k rps into 20k rebuilds. With it, one rebuild per pod and everyone else waits 40 ms.",
+      doc:"§11.4, §12.2" },
+    writeapi: { service:"Score Submit API", tier:"Container Apps · 4–40 replicas",
+      role:["Plausibility checks before anything is written","Idempotency key + best-score upsert + outbox in one transaction","Returns 202 with rankPending: true"],
+      scale:"KEDA on concurrent requests; writes are bursty, so keep a floor of 4.",
+      fail:"If the idempotency insert is outside the transaction, a retry can corrupt a best score. If Postgres is down, return 503 + Retry-After, never a silent drop.",
+      doc:"§11.1, §10.2" },
+    live: { service:"Live Updates API", tier:"Container Apps + Azure Web PubSub",
+      role:["Owns subscriptions, not sockets: Web PubSub holds the connections","One board subscription per connection","Throttles to 1 tick/s, coalesces ops per player"],
+      scale:"Scale with concurrent connections and delta rate; Web PubSub units carry the socket count.",
+      fail:"1M connections × 1 msg/s ≈ 200 MB/s of egress — the single biggest cost driver. Gate the stream and keep polling as the cheap default.",
+      doc:"§11.5, §12.4" },
+    redis: { service:"Azure Managed Redis", tier:"Balanced, memory-optimised, zone redundant",
+      role:["Sorted sets: O(log N) rank, O(log N + K) ranges","Hash tags keep one board on one shard, so Lua is single-slot","Rebuilt from Postgres at any time: derived state, never the truth"],
+      scale:"Shard by board when a board exceeds ~70% of a shard's documented throughput; memory is not the constraint (≈2.4 GB).",
+      fail:"A zone loss is a seconds-long failover. Never use an eviction policy that could drop sorted-set members: noeviction for this keyspace.",
+      doc:"§8, §9" },
+    pg: { service:"Azure Database for PostgreSQL", tier:"Flexible Server, General Purpose, zone-redundant HA",
+      role:["Durable accepted scores: the rebuild source","Idempotency keys, outbox rows, season metadata","Read replicas for data residency and degraded reads"],
+      scale:"Scale up for IOPS before sharding; 60M score rows fit on a modest server.",
+      fail:"Zone-redundant HA gives RPO 0 and ~60 s failover. A partitioned table cannot carry a global unique constraint, which is why idempotency lives in its own table.",
+      doc:"§7, §13.5" },
+    eh: { service:"Event Hubs", tier:"Standard, 32 partitions (or Premium)",
+      role:["Buffers score events between the write path and ranking","Partition key = boardId: ordering per board, batching per player","Capture to Blob for replay and audit"],
+      scale:"Partitions bound parallelism; 32 partitions carry 3.5k writes/s with room for a 3× spike.",
+      fail:"Consumer lag grows during an outage but nothing is lost. A poison event stalls one partition — that is the DLQ path.",
+      doc:"§11.2, §13.3" },
+    reset: { service:"Season reset job", tier:"Container Apps Job, cron",
+      role:["Closes the finished season, opens the next boards","Primes Redis so the first reader never rebuilds","Writes hourly snapshots, purges the edge"],
+      scale:"Runs once a week; must be idempotent so a retried run is a no-op.",
+      fail:"Two timers racing is prevented by a Postgres advisory lock; a partial run is safe because every step is idempotent.",
+      doc:"§11.6, §10.4" },
+    sb: { service:"Service Bus", tier:"Standard (Premium for isolation)",
+      role:["Holds events that failed ranking 5 times","Keeps the payload, the failure reason and the attempt count","Replayed after the fix, not dropped"],
+      scale:"Depth is tiny in normal operation; the point is never losing a score.",
+      fail:"Replaying is safe because the Lua update is max-wins and idempotent — that is why the DLQ can be drained without care about duplicates.",
+      doc:"§13.3" },
+    worker: { service:"Rank updater", tier:"Container Apps · 4–40 replicas",
+      role:["Consumes Event Hubs in batches of 200","Coalesces to the best score per player per batch","Applies the max-wins Lua script, then publishes deltas"],
+      scale:"KEDA on consumer lag, not CPU; lag-based scaling reacts to real backlog.",
+      fail:"A retry storm during a Redis blip needs exponential backoff with jitter, or the recovery itself becomes the outage.",
+      doc:"§11.3" },
+    kv: { service:"Key Vault", tier:"Standard, private endpoint",
+      role:["Secrets for the few services without managed identity","Origin header for Front Door, signing keys","Two-key rotation: publish, wait 24 h, revoke"],
+      scale:"Cache secrets in-process with a 60 s refresh; do not call Key Vault per request.",
+      fail:"A Key Vault outage must not stop requests: last known good values are cached, and rotation is never on the request path.",
+      doc:"§14.2, §14.6" },
+    obs: { service:"Application Insights + Log Analytics", tier:"workspace-based, 90 day retention",
+      role:["One trace per request: POP → APIM → API → Postgres → Event Hubs → worker","Custom metrics: cache hit rate, rank lag, rebuilds, DLQ depth","SLO burn alerts, not threshold alerts on raw errors"],
+      scale:"Sampling at the edge; full fidelity on errors and on the write path.",
+      fail:"Ingestion cost is the classic surprise: sample reads hard, keep writes complete.",
+      doc:"§15" },
+    storage: { service:"Blob Storage", tier:"Standard GPv2, RA-GRS, lifecycle",
+      role:["Hourly leaderboard snapshots for the last-resort fallback","Archived score-event partitions as Parquet","Static assets served through Front Door"],
+      scale:"Lifecycle rules move data to cool then archive; growth is predictable.",
+      fail:"Snapshots are read-only derivations; a stale snapshot is better than a 500, and it is labelled as such in the response.",
+      doc:"§7.2, §13.4" },
+    acr: { service:"Azure Container Registry", tier:"Standard, private endpoint",
+      role:["Immutable images tagged sha-<short>","Image scanning gates the deploy","Pull by managed identity, no registry credentials in the app"],
+      scale:"One registry per environment; replication only for multi-region pulls.",
+      fail:"A registry outage must not affect running revisions; deploys fail, the service does not.",
+      doc:"§16.4" },
+    git: { service:"GitHub Actions", tier:"OIDC federated credential",
+      role:["Build, scan, push, deploy infrastructure, run migrations","No stored secrets: a federated credential exchanges a token for Azure access","Canary 10% → 50% → 100% with automatic rollback"],
+      scale:"Workflow concurrency groups prevent two deploys racing.",
+      fail:"A failed migration is the dangerous case: migrations are expand-only so the previous revision still works while you roll back.",
+      doc:"§16.4" }
+  };
+
+  var EDGES = [
+    { id:"e-client-fd",   a:"client",    as:"r", b:"frontdoor", bs:"l", kind:"main" },
+    { id:"e-fd-apim",     a:"frontdoor", as:"r", b:"apim",      bs:"l", kind:"main" },
+    { id:"e-client-entra",a:"client",    as:"t", b:"entra",     bs:"l", kind:"side" },
+    { id:"e-entra-apim",  a:"entra",     as:"r", b:"apim",      bs:"t", kind:"side" },
+    { id:"e-apim-read",   a:"apim",      as:"r", b:"readapi",   bs:"l", kind:"main" },
+    { id:"e-apim-write",  a:"apim",      as:"r", b:"writeapi",  bs:"l", kind:"main" },
+    { id:"e-apim-live",   a:"apim",      as:"r", b:"live",      bs:"l", kind:"main" },
+    { id:"e-read-redis",  a:"readapi",   as:"r", b:"redis",     bs:"l", kind:"data" },
+    { id:"e-read-pg",     a:"readapi",   as:"b", b:"pg",        bs:"t", kind:"data" },
+    { id:"e-write-pg",    a:"writeapi",  as:"r", b:"pg",        bs:"l", kind:"data" },
+    { id:"e-write-eh",    a:"writeapi",  as:"b", b:"eh",        bs:"t", kind:"async" },
+    { id:"e-eh-worker",   a:"eh",        as:"r", b:"worker",    bs:"l", kind:"async" },
+    { id:"e-worker-redis",a:"worker",    as:"l", b:"redis",     bs:"r", kind:"async",
+      mid:[[1475,525],[1475,185]] },
+    { id:"e-redis-live",  a:"redis",     as:"b", b:"live",      bs:"r", kind:"data" },
+    { id:"e-live-apim",   a:"live",      as:"l", b:"apim",      bs:"b", kind:"main",
+      mid:[[890,535],[890,450]], label:"push" },
+    { id:"e-worker-sb",   a:"worker",    as:"t", b:"sb",        bs:"b", kind:"async", label:"DLQ" },
+    { id:"e-sb-worker",   a:"sb",        as:"b", b:"worker",    bs:"t", kind:"side", label:"replay" },
+    { id:"e-reset-redis", a:"reset",     as:"l", b:"redis",     bs:"r", kind:"data" },
+    { id:"e-reset-pg",    a:"reset",     as:"b", b:"pg",        bs:"r", kind:"data",
+      mid:[[1490,240],[1490,375]] },
+    { id:"e-read-storage",a:"readapi",   as:"b", b:"storage",   bs:"l", kind:"side",
+      mid:[[872,250],[872,705]], label:"fallback" },
+    { id:"e-apim-obs",    a:"apim",      as:"b", b:"obs",       bs:"t", kind:"side" },
+    { id:"e-kv-apim",     a:"kv",        as:"r", b:"apim",      bs:"b", kind:"side", label:"secrets" },
+    { id:"e-git-acr",     a:"git",       as:"l", b:"acr",       bs:"r", kind:"side", label:"deploy" }
+  ];
+
+  var SCENARIOS = [
+    { name:"Cold first visit", icon:"1",
+    summary:"The board has never been read since the season started: edge miss, Redis miss, rebuild from Postgres.",
+    steps:[
+      { title:"Player opens the leaderboard", lat:0, nodes:["client"], edges:[],
+        text:"The in-game client asks for the weekly global board. Nothing is warm: no edge entry, no Redis key, no snapshot.",
+        cache:"cold everywhere", risk:"—" },
+      { title:"Nearest POP: TLS, WAF, DDoS check", lat:24, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Anycast routing takes the request to the closest Front Door POP. TLS terminates at the edge, WAF managed and bot rules run, and the edge cache is checked.",
+        cache:"MISS", risk:"A WAF false positive blocks a real player — sampled block review needed" },
+      { title:"Origin fetch over Private Link", lat:12, nodes:["frontdoor","apim"], edges:["e-fd-apim"],
+        text:"No cache entry, so Front Door calls the origin with its origin token. The origin has no public endpoint: only Front Door can reach it.",
+        cache:"MISS", risk:"If the origin token leaks, anyone can bypass the edge" },
+      { title:"JWT, scope and quota", lat:6, nodes:["apim","entra"], edges:["e-entra-apim"],
+        text:"API Management validates the token against Entra External ID signing keys, checks the leaderboard.read scope and applies the per-player quota.",
+        cache:"MISS", risk:"Auth must fail closed; cache hints may fail open" },
+      { title:"Read API: cache-aside", lat:3, nodes:["apim","readapi"], edges:["e-apim-read"],
+        text:"The request reaches a Read API replica. It asks Redis for the top 50 and sees an empty key.",
+        cache:"MISS", risk:"—" },
+      { title:"Redis has no key yet", lat:2, nodes:["readapi","redis"], edges:["e-read-redis"],
+        text:"ZREVRANGE returns nothing: the season just started, or a failover emptied the shard. Either way Redis is derived state and can be rebuilt.",
+        cache:"MISS", risk:"—" },
+      { title:"Rebuild from Postgres, single-flight", lat:28, nodes:["readapi","pg","redis"], edges:["e-read-pg"],
+        text:"One rebuild per pod, under SET NX: the top 5,000 come from the covering index, then a pipelined ZADD. Every other request waits ~40 ms for that same rebuild.",
+        cache:"MISS → rebuilt", risk:"Without single-flight and a rebuild lock, 20k rps becomes 20k rebuilds" },
+      { title:"Response cached at the edge for 5 s", lat:6, nodes:["frontdoor","client"], edges:["e-fd-apim@rev","e-client-fd@rev"],
+        text:"The response carries Cache-Control max-age=5, stale-while-revalidate=30 and an ETag. Front Door stores it and serves the next ~17k rps from the POP.",
+        cache:"SET, TTL 5 s", risk:"A variant query string fragments the cache and quietly doubles origin load" }
+    ]},
+
+    { name:"Warm read from the edge", icon:"2",
+    summary:"The 85% case: a read that never touches the origin at all.",
+    steps:[
+      { title:"Player refreshes the board", lat:0, nodes:["client"], edges:[], text:"Same board, within the cache TTL. This is what 85% of all board reads look like.", cache:"—", risk:"—" },
+      { title:"Edge cache HIT", lat:16, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Front Door serves the cached payload from the nearest POP. No APIM, no Redis, no Postgres. This single decision is what makes a 20,833 rps read rate affordable.",
+        cache:"HIT, up to 5 s old", risk:"Stale data up to 5 s — accepted in the product requirement (A9)" },
+      { title:"304 when nothing changed", lat:4, nodes:["frontdoor","client"], edges:["e-client-fd@rev"],
+        text:"A client with an ETag sends If-None-Match and gets a 304: no body at all, a few hundred bytes on the wire.",
+        cache:"HIT", risk:"—" }
+    ]},
+
+    { name:"Score submit", icon:"3",
+    summary:"The write path: one transaction, 202 immediately, ranking happens later.",
+    steps:[
+      { title:"POST /v1/scores", lat:0, nodes:["client"], edges:[],
+        text:"The client submits a score with an Idempotency-Key. A retry after a timeout is always safe.",
+        cache:"—", risk:"A client without an idempotency key makes retries dangerous" },
+      { title:"Front Door forwards (writes are never cached)", lat:20, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Writes bypass the edge cache entirely and are forwarded to the origin on the same private path.",
+        cache:"bypass", risk:"WAF rate rules must not block a legitimate burst of submissions" },
+      { title:"JWT, write scope, 30 writes/min", lat:9, nodes:["frontdoor","apim","entra"], edges:["e-fd-apim","e-entra-apim"],
+        text:"API Management validates the token, requires leaderboard.write, enforces the per-player write limit and caps the body at 4 KB.",
+        cache:"bypass", risk:"A shared quota key would let one player throttle another" },
+      { title:"Plausibility checks", lat:3, nodes:["apim","writeapi"], edges:["e-apim-write"],
+        text:"Range, clock skew, rate and jump checks run before any write. Cheap synchronous checks only; ML scoring stays offline.",
+        cache:"bypass", risk:"Too strict a jump rule rejects honest players — quarantine, do not delete" },
+      { title:"One transaction: idempotency, best score, outbox", lat:14, nodes:["writeapi","pg"], edges:["e-write-pg"],
+        text:"BEGIN; claim the idempotency key; upsert the score with WHERE excluded.score > scores.score; insert the outbox row; COMMIT. Three index operations, one round trip.",
+        cache:"bypass", risk:"If the key claim is outside the transaction, a retry can corrupt a best score" },
+      { title:"202 Accepted with rankPending", lat:12, nodes:["writeapi","apim","frontdoor","client"], edges:["e-apim-write@rev","e-fd-apim@rev","e-client-fd@rev"],
+        text:"The client gets accepted: true, bestScore and rankPending: true, plus the stream URL. p95 ack stays under 200 ms because Redis is not on this path.",
+        cache:"bypass", risk:"A synchronous Redis write here would make Redis availability into write availability" }
+    ]},
+
+    { name:"Async propagation and live push", icon:"4",
+    summary:"From committed score to the player's new rank appearing on screen.",
+    steps:[
+      { title:"Outbox relay publishes the event", lat:5, nodes:["writeapi","eh"], edges:["e-write-eh"],
+        text:"A separate loop reads unpublished outbox rows with FOR UPDATE SKIP LOCKED, publishes a batch to Event Hubs with partition key boardId, then marks published_at.",
+        cache:"bypass", risk:"Marking published before the send succeeds would lose scores" },
+      { title:"Event Hubs buffers, ordered per board", lat:40, nodes:["eh","worker"], edges:["e-eh-worker"],
+        text:"Events wait in a partition until a rank updater consumer picks them up. Nothing is lost if consumers are down; lag just grows.",
+        cache:"bypass", risk:"A consumer outage grows lag and freshness, never loss" },
+      { title:"Worker coalesces and applies max-wins Lua", lat:6, nodes:["worker","redis"], edges:["e-worker-redis"],
+        text:"The batch is coalesced to the best score per player, then one pipelined EVALSHA per player updates the sorted set atomically. Replaying the same batch changes nothing.",
+        cache:"ZADD if better", risk:"Redis lag on a single board falls behind — scale on lag, not on CPU" },
+      { title:"Delta to subscribers", lat:4, nodes:["redis","live"], edges:["e-redis-live"],
+        text:"The worker fetches the top 100 and publishes a delta only for players inside the visible window. Everyone else gets a personal rank message.",
+        cache:"warm", risk:"Broadcasting every change to every viewer is what makes live updates expensive" },
+      { title:"Push through the gateway", lat:12, nodes:["live","apim","frontdoor","client"], edges:["e-live-apim","e-fd-apim@rev","e-client-fd@rev"],
+        text:"Web PubSub holds the sockets; the delta travels back through the gateway to the subscribed clients, throttled to one tick per second.",
+        cache:"warm", risk:"1M connections × 1 msg/s ≈ 200 MB/s — the largest single item in the bill" }
+    ]},
+
+    { name:"Thundering herd at TTL expiry", icon:"5",
+    summary:"Cache expiry is the classic self-inflicted outage, and single-flight is what prevents it.",
+    steps:[
+      { title:"Edge and Redis TTLs expire in the same second", lat:0, nodes:["frontdoor","readapi"], edges:[], text:"A 5 s edge TTL and a 60 s Redis TTL eventually line up. At 20,833 rps, thousands of requests arrive in the same second.", cache:"MISS", risk:"Synchronised expiry is the root cause — jitter every TTL" },
+      { title:"20,833 rps land on the origin", lat:5, nodes:["client","frontdoor","apim","readapi"], edges:["e-client-fd","e-fd-apim"],
+        text:"Without protection this is 20,000 concurrent cache misses, each triggering a rebuild.",
+        cache:"MISS", risk:"This is the single most common way a cache makes an outage worse" },
+      { title:"Single-flight: one rebuild per pod", lat:5, nodes:["readapi"], edges:[],
+        text:"Only the first request per pod per board rebuilds; everyone else awaits the same promise. 6 pods means 6 rebuilds instead of 20,000.",
+        cache:"MISS handled once", risk:"Single-flight without a timeout is a hang: cap the wait and serve stale" },
+      { title:"Everyone else waits ~40 ms", lat:40, nodes:["readapi","redis"], edges:["e-read-redis"],
+        text:"Waiting 40 ms beats either a 400 ms rebuild or a 500. If the wait exceeds the budget, the stale copy in memory is served.",
+        cache:"warm", risk:"—" },
+      { title:"Postgres sees 6 rebuilds, not 20,000", lat:15, nodes:["readapi","pg"], edges:["e-read-pg"],
+        text:"The database absorbs 6 covering-index scans. This is the difference between a normal minute and a p99 incident with a 40 minute tail.",
+        cache:"warm", risk:"Without the rebuild limit, the same pattern saturates Postgres and the write path fails with it" }
+    ]},
+
+    { name:"Redis failover, degraded mode", icon:"6",
+    summary:"A zone loss, and the ladder that keeps reads at 99.95%.",
+    steps:[
+      { title:"A Redis zone fails", lat:0, nodes:["redis"], edges:[], text:"The shard is unreachable for a few seconds while the platform fails over.", cache:"lost", risk:"—" },
+      { title:"Read API trips the circuit", lat:50, nodes:["readapi","redis"], edges:["e-read-redis"],
+        text:"After 5 consecutive failures the circuit opens: requests stop waiting 50 ms on a dead dependency and fail fast instead.",
+        cache:"circuit OPEN", risk:"Retrying without a circuit turns a blip into a stampede on recovery" },
+      { title:"Serve the last good payload", lat:0, nodes:["readapi"], edges:[],
+        text:"Each pod keeps the last successful board in memory. It is at most 30 s old and the response says so with x-degraded: true.",
+        cache:"L1 stale", risk:"Age must be exposed to clients, not hidden" },
+      { title:"Elsewhere: Postgres read replica", lat:25, nodes:["readapi","pg"], edges:["e-read-pg"],
+        text:"On a cold pod there is no stale copy, so the same covering index answers with rankSource: db and a higher latency budget.",
+        cache:"L2 db", risk:"Rebuilds plus writes at the same moment is the second bottleneck in the system" },
+      { title:"Last resort: hourly snapshot", lat:40, nodes:["readapi","storage"], edges:["e-read-storage"],
+        text:"If Postgres is also slow, the hourly snapshot of the top 200 is served from Blob. Stale, short, and vastly better than a 500.",
+        cache:"L3 snapshot", risk:"A snapshot is a read-only derivation: label it, never treat it as truth" },
+      { title:"200 with x-degraded: true", lat:10, nodes:["apim","frontdoor","client"], edges:["e-fd-apim@rev","e-client-fd@rev"],
+        text:"The player sees a board that is a few seconds old. No alert fires for availability, because availability never dropped.",
+        cache:"—", risk:"Writes during an outage return 503 with Retry-After; reads degrade, writes fail loudly" }
+    ]},
+
+    { name:"Malicious flood", icon:"7",
+    summary:"A flood is a cost incident as much as an availability one; the edge is where it is stopped.",
+    steps:[
+      { title:"3M rps flood at the edge", lat:0, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Layer 3/4 and HTTP floods arrive at the POPs. Every request that reaches the origin is a billed request.",
+        cache:"—", risk:"The bill can be the damage even when availability holds" },
+      { title:"DDoS and WAF managed rules drop 95%", lat:0, nodes:["frontdoor"], edges:[],
+        text:"Built-in DDoS protection and WAF managed rules (OWASP core, bot protection) drop most of it at the edge, before it is billable anywhere else.",
+        cache:"—", risk:"A false positive on a legitimate player needs a tuned allow list and a review loop" },
+      { title:"Per-IP limit: block 15 minutes", lat:2, nodes:["frontdoor","apim"], edges:["e-fd-apim"],
+        text:"1,000 requests per 5 minutes per IP with a 15 minute block is the blunt instrument underneath the WAF.",
+        cache:"—", risk:"Shared NAT IPs can catch real players — monitor block rates per ASN" },
+      { title:"Per-player quota does the rest", lat:2, nodes:["apim","entra"], edges:["e-entra-apim"],
+        text:"Even a valid token cannot exceed 30 writes/min. An attacker with a real account buys nothing.",
+        cache:"—", risk:"—" },
+      { title:"Alert: block rate above 10% for 5 minutes", lat:0, nodes:["obs"], edges:[],
+        text:"Security is paged, the rule is tightened, and the origin rps graph shows the knife-edge drop where the edge is doing its job.",
+        cache:"—", risk:"—" }
+    ]},
+
+    { name:"Season reset, Monday 00:00 UTC", icon:"8",
+    summary:"A weekly job that must be idempotent, because cron guarantees nothing.",
+    steps:[
+      { title:"Reset job starts on cron", lat:0, nodes:["reset"], edges:[],
+        text:"A Container Apps Job runs the same image on a weekly schedule.",
+        cache:"—", risk:"Two timers, a retry and a manual rerun must all be safe" },
+      { title:"Advisory lock, close the season", lat:8, nodes:["reset","pg"], edges:["e-reset-pg"],
+        text:"pg_advisory_lock serialises the run. The finished board becomes read_only; it stays readable for 90 days.",
+        cache:"—", risk:"Without the lock, two runs can race and open two seasons" },
+      { title:"Open the next season empty", lat:2, nodes:["pg"], edges:[],
+        text:"New board rows are created for every board kind and region, with their own score ceilings. ON CONFLICT DO NOTHING makes a rerun a no-op.",
+        cache:"empty", risk:"—" },
+      { title:"Prime Redis, purge the edge", lat:12, nodes:["reset","redis","frontdoor"], edges:["e-reset-redis"],
+        text:"The new keys are created empty with their metadata, and the edge cache is purged so nobody serves last season under this season's URL.",
+        cache:"empty + purged", risk:"A missed purge shows the previous season's winner to everyone for 5 seconds" },
+      { title:"Snapshot for the degraded path", lat:5, nodes:["reset","storage"], edges:[],
+        text:"The closing board's top 200 is written as a snapshot, which is what the last degradation level will serve months later.",
+        cache:"archived", risk:"—" }
+    ]}
+  ];
+
+  var NODE_MAP = {};
+  NODES.forEach(function(n){ NODE_MAP[n.id] = n; });
+
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("canvas");
+  var edgesLayer = document.getElementById("edges");
+  var nodesLayer = document.getElementById("nodes");
+  var world = document.getElementById("world");
+
+  var state = { scenario:0, step:0, playing:false, timer:null, selected:null, idle:true };
+  var view = { x:0, y:0, k:1 };
+
+  function el(name, attrs){
+    var e = document.createElementNS(SVGNS, name);
+    if(attrs){ for(var k in attrs){ e.setAttribute(k, attrs[k]); } }
+    return e;
+  }
+
+  function anchor(n, side){
+    if(side === "l") return [n.x, n.y + n.h/2];
+    if(side === "t") return [n.x + n.w/2, n.y];
+    if(side === "b") return [n.x + n.w/2, n.y + n.h];
+    return [n.x + n.w, n.y + n.h/2];
+  }
+
+  function edgePoints(e){
+    var a = NODE_MAP[e.a], b = NODE_MAP[e.b];
+    var pts = [anchor(a, e.as)];
+    if(e.mid){ e.mid.forEach(function(p){ pts.push(p); }); }
+    pts.push(anchor(b, e.bs));
+    return pts;
+  }
+
+  function edgePathD(pts){
+    return "M " + pts.map(function(p){ return p[0] + " " + p[1]; }).join(" L ");
+  }
+
+  function build(){
+    EDGES.forEach(function(e){
+      var pts = edgePoints(e);
+      var p = el("path", { d: edgePathD(pts), "class": "edge k-" + e.kind, "data-edge": e.id,
+        "marker-end": "url(#arw-dim)" });
+      edgesLayer.appendChild(p);
+      if(e.label){
+        var mid = pts[Math.floor(pts.length/2)];
+        var t = el("text", { x: mid[0] + 4, y: mid[1] - 6, "class": "edgeLabel" });
+        t.textContent = e.label;
+        edgesLayer.appendChild(t);
+      }
+    });
+
+    NODES.forEach(function(n){
+      var g = el("g", { "class": "node k-" + n.kind, "data-id": n.id,
+        transform: "translate(" + n.x + "," + n.y + ")" });
+      g.appendChild(el("rect", { width: n.w, height: n.h, rx: 12, ry: 12 }));
+
+      var titleLines = n.title || [];
+      var subLines = n.sub || [];
+      var totalH = titleLines.length * 16 + (subLines.length ? subLines.length * 13 + 6 : 0);
+      var y = n.h / 2 - totalH / 2 + 11;
+
+      titleLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 16 });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+      y += titleLines.length * 16 + 6;
+      subLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 13, "class": "sub" });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+
+      g.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        state.selected = n.id;
+        render();
+      });
+      nodesLayer.appendChild(g);
+    });
+  }
+
+  function applyView(){
+    world.setAttribute("transform", "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
+  }
+
+  function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+
+  function render(){
+    var sc = SCENARIOS[state.scenario];
+    var st = sc.steps[state.step];
+    var activeNodes = {};
+    (st.nodes || []).forEach(function(id){ activeNodes[id] = true; });
+    var activeEdges = {};
+    var reversed = {};
+    (st.edges || []).forEach(function(id){
+      var parts = id.split("@");
+      activeEdges[parts[0]] = true;
+      if(parts[1] === "rev") reversed[parts[0]] = true;
+    });
+
+    NODES.forEach(function(n){
+      var g = nodesLayer.querySelector('[data-id="' + n.id + '"]');
+      if(!g) return;
+      var isOn = !!activeNodes[n.id];
+      var cls = "node k-" + n.kind;
+      if(state.idle){ /* overview: everything visible */ }
+      else if(isOn) cls += " on";
+      else cls += " dim";
+      if(state.selected === n.id) cls += " sel";
+      g.setAttribute("class", cls);
+    });
+
+    EDGES.forEach(function(e){
+      var p = edgesLayer.querySelector('[data-edge="' + e.id + '"]');
+      if(!p) return;
+      var cls = "edge k-" + e.kind;
+      var on = !!activeEdges[e.id];
+      if(state.idle){
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      } else if(on){
+        cls += " on";
+        if(reversed[e.id]) cls += " rev";
+        p.setAttribute("marker-end", "url(#arw-on)");
+      } else {
+        cls += " off";
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      }
+      p.setAttribute("class", cls);
+    });
+
+    renderPanel(sc, st);
+    renderBudget(sc);
+    renderResource();
+  }
+
+  function renderPanel(sc, st){
+    var cumulative = 0;
+    for(var i = 0; i <= state.step; i++){ cumulative += sc.steps[i].lat; }
+
+    document.getElementById("scEyebrow").textContent = "Scenario " + (state.scenario + 1) + " of " + SCENARIOS.length;
+    document.getElementById("scTitle").textContent = sc.name;
+    document.getElementById("scSummary").textContent = sc.summary;
+    document.getElementById("stepIndex").textContent = "Step " + (state.step + 1) + " of " + sc.steps.length;
+    document.getElementById("stepCum").textContent = (cumulative ? cumulative + " ms so far" : "start");
+    document.getElementById("stepTitle").textContent = st.title;
+    document.getElementById("stepText").textContent = st.text;
+    document.getElementById("counter").textContent = (state.step + 1) + " / " + sc.steps.length;
+
+    var chips = [];
+    chips.push('<span class="chip">+<b>' + st.lat + ' ms</b></span>');
+    chips.push('<span class="chip">cumulative <b>' + cumulative + ' ms</b></span>');
+    if(st.cache){ chips.push('<span class="chip">cache <b>' + esc(st.cache) + '</b></span>'); }
+    document.getElementById("chips").innerHTML = chips.join("");
+
+    var kv = [];
+    kv.push("<dt>Nodes</dt><dd>" + esc((st.nodes || []).length ? (st.nodes || []).map(nameOf).join(", ") : "none") + "</dd>");
+    if(st.risk && st.risk !== "—"){
+      kv.push('<dt>Risk</dt><dd style="color:#ffb3b3">' + esc(st.risk) + "</dd>");
+    } else {
+      kv.push("<dt>Risk</dt><dd>none on this hop</dd>");
+    }
+    document.getElementById("kv").innerHTML = kv.join("");
+  }
+
+  function nameOf(id){
+    var n = NODE_MAP[id];
+    return n ? n.title.join(" ") : id;
+  }
+
+  function esc(s){
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function renderBudget(sc){
+    var max = 0;
+    sc.steps.forEach(function(s){ max = Math.max(max, s.lat); });
+    if(max === 0) max = 1;
+    var rows = sc.steps.map(function(s, i){
+      var w = Math.max(2, Math.round(s.lat / max * 100));
+      return '<div class="bar' + (i === state.step ? " cur" : "") + '">' +
+        "<span>" + (i + 1) + "</span>" +
+        '<span class="track"><span class="fill" style="width:' + w + '%"></span></span>' +
+        '<span class="v">' + s.lat + " ms</span></div>";
+    });
+    document.getElementById("budget").innerHTML = rows.join("");
+  }
+
+  function renderResource(){
+    var card = document.getElementById("resourceCard");
+    if(!state.selected){
+      card.innerHTML = "<h3>Resource</h3><p class=\"muted\">Click any node in the diagram to inspect the Azure service behind it.</p>";
+      return;
+    }
+    var n = NODE_MAP[state.selected];
+    var info = INFO[state.selected];
+    var html = ["<h3>" + esc(n.title.join(" ")) + "</h3>"];
+    html.push('<div class="eyebrow">' + esc(info.service) + "</div>");
+    html.push('<p class="muted" style="margin-bottom:8px">' + esc(info.tier) + "</p>");
+    html.push('<dl class="kv" style="grid-template-columns:60px 1fr">');
+    html.push("<dt>Role</dt><dd>" + info.role.map(esc).join("<br>") + "</dd>");
+    html.push("<dt>Scaling</dt><dd>" + esc(info.scale) + "</dd>");
+    html.push("<dt>Failure</dt><dd>" + esc(info.fail) + "</dd>");
+    html.push("<dt>Design</dt><dd><code>" + esc(info.doc) + "</code> in system-design.md</dd>");
+    html.push("</dl>");
+    card.innerHTML = html.join("");
+  }
+
+  function setStep(i){
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    state.step = clamp(i, 0, sc.steps.length - 1);
+    if(state.step === sc.steps.length - 1){ stopPlaying(); }
+    render();
+  }
+
+  function setScenario(i){
+    stopPlaying();
+    state.idle = false;
+    state.scenario = i;
+    state.step = 0;
+    renderScenarios();
+    render();
+  }
+
+  function renderScenarios(){
+    var list = document.getElementById("scenList");
+    list.innerHTML = SCENARIOS.map(function(s, i){
+      return '<button class="scen' + (i === state.scenario ? " active" : "") + '" data-scen="' + i + '">' +
+        "<b>" + (i + 1) + ". " + esc(s.name) + "</b><i>" + esc(s.name2 || "") + "</i></button>";
+    }).join("");
+    Array.prototype.forEach.call(list.querySelectorAll(".scen"), function(btn){
+      btn.addEventListener("click", function(){ setScenario(parseInt(btn.getAttribute("data-scen"), 10)); });
+    });
+  }
+
+  function play(){
+    if(state.playing){ stopPlaying(); return; }
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    if(state.step >= sc.steps.length - 1) state.step = 0;
+    render();
+    state.playing = true;
+    document.getElementById("play").textContent = "Pause";
+    state.timer = setInterval(function(){
+      var s = SCENARIOS[state.scenario];
+      if(state.step >= s.steps.length - 1){ stopPlaying(); return; }
+      state.step += 1;
+      render();
+    }, 2100);
+  }
+
+  function stopPlaying(){
+    state.playing = false;
+    document.getElementById("play").textContent = "Play";
+    if(state.timer){ clearInterval(state.timer); state.timer = null; }
+  }
+
+  function updateWhatIf(){
+    var rps = parseInt(document.getElementById("rps").value, 10);
+    var replicas = Math.max(6, Math.ceil(rps / 800));
+    var redisOps = Math.round(rps * 2 + rps * 1.11);
+    var shards = Math.max(2, Math.ceil(redisOps / 40000));
+    var writes = Math.round(rps * 1.11);
+    var egress = Math.round(rps * 2.3 * 8 / 1000);
+    var cost = 9000 + replicas * 40 + shards * 1200 + Math.max(0, rps - 10000) * 0.25;
+
+    document.getElementById("rpsOut").textContent = fmt(rps);
+    document.getElementById("repOut").textContent = replicas;
+    document.getElementById("opsOut").textContent = fmt(redisOps);
+    document.getElementById("shardOut").textContent = shards;
+    document.getElementById("wrOut").textContent = fmt(writes);
+    document.getElementById("egOut").textContent = egress + " Mbps";
+    document.getElementById("costOut").textContent = "≈ $" + Math.round(cost / 1000) + "k / month";
+  }
+
+  function fmt(n){
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  // ---- pan and zoom ----
+  var drag = null;
+  var moved = 0;
+
+  svg.addEventListener("pointerdown", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    moved = 0;
+    if(svg.setPointerCapture){ try { svg.setPointerCapture(e.pointerId); } catch(err){} }
+  });
+
+  svg.addEventListener("pointermove", function(e){
+    if(!drag) return;
+    var dx = e.clientX - drag.x;
+    var dy = e.clientY - drag.y;
+    moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+    view.x = drag.vx + dx * (1820 / svg.clientWidth);
+    view.y = drag.vy + dy * (960 / svg.clientHeight);
+    applyView();
+  });
+
+  function endDrag(){ drag = null; }
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("pointerleave", endDrag);
+
+  function svgPoint(e){
+    var p = svg.createSVGPoint();
+    p.x = e.clientX; p.y = e.clientY;
+    var m = svg.getScreenCTM();
+    if(!m) return { x: 910, y: 480 };
+    var q = p.matrixTransform(m.inverse());
+    return { x: q.x, y: q.y };
+  }
+
+  svg.addEventListener("wheel", function(e){
+    e.preventDefault();
+    var pt = svgPoint(e);
+    var f = Math.exp(-e.deltaY * 0.0016);
+    zoomAt(pt.x, pt.y, f);
+  }, { passive: false });
+
+  function zoomAt(ax, ay, f){
+    var k = clamp(view.k * f, 0.45, 2.6);
+    f = k / view.k;
+    view.x = ax - f * (ax - view.x);
+    view.y = ay - f * (ay - view.y);
+    view.k = k;
+    applyView();
+  }
+
+  document.getElementById("zin").addEventListener("click", function(){ zoomAt(910, 480, 1.2); });
+  document.getElementById("zout").addEventListener("click", function(){ zoomAt(910, 480, 1 / 1.2); });
+  document.getElementById("fit").addEventListener("click", function(){
+    view = { x: 0, y: 0, k: 1 }; applyView();
+  });
+
+  // ---- controls ----
+  document.getElementById("next").addEventListener("click", function(){ stopPlaying(); setStep(state.step + 1); });
+  document.getElementById("prev").addEventListener("click", function(){ stopPlaying(); setStep(state.step - 1); });
+  document.getElementById("restart").addEventListener("click", function(){ stopPlaying(); setStep(0); });
+  document.getElementById("play").addEventListener("click", play);
+  document.getElementById("rps").addEventListener("input", updateWhatIf);
+
+  svg.addEventListener("click", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    if(moved > 6) return;                    // a pan, not a click
+    state.selected = null;
+    render();
+  });
+
+  window.addEventListener("keydown", function(e){
+    if(e.key === "ArrowRight"){ stopPlaying(); setStep(state.step + 1); }
+    else if(e.key === "ArrowLeft"){ stopPlaying(); setStep(state.step - 1); }
+    else if(e.key === " "){ e.preventDefault(); play(); }
+    else if(e.key === "Escape"){ state.selected = null; render(); }
+  });
+
+  SCENARIOS.forEach(function(s){ s.name2 = s.steps.length + " steps · " + (s.steps.reduce(function(a, x){ return a + x.lat; }, 0)) + " ms end to end"; });
+
+  build();
+  applyView();
+  renderScenarios();
+  render();
+  updateWhatIf();
+})();
+</script>
+</body>
+</html>
