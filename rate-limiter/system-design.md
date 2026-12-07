@@ -66,7 +66,7 @@ Authentication and authorization themselves (the limiter consumes a verified ide
 | A3 | Limits evaluated per request | 3.2 on average (tenant, key, route, occasionally user and global) | Drives §12 tiering |
 | A4 | Counter cells in Redis at peak | 2,000,000 hot limit keys across all dimensions | Drives §8.7 memory |
 | A5 | Share of decisions that must be strict | 5% (money endpoints, monthly quota, concurrency) | Drives §3 Redis ops |
-| A6 | Share served from a pod-local lease | 95% | Drives pod count (§12.8) |
+| A6 | Share served from a pod-local lease | 95% | Drives pod count (§12.7) |
 | A7 | Latency added to a request | p99 1 ms lease, 6 ms strict in-region, 25 ms cross-region | §6.4 and §13.1 |
 | A8 | Windows | burst ≤ 10 s, sustained 60 s, daily and calendar-month quota | Drives §11 |
 | A9 | Regions | 3 (EU, NA, APAC), each with its own state, plus one global budget | §9, §10.3 |
@@ -1245,7 +1245,7 @@ All limits of one tenant are in one slot, so a strict check of several limits is
 | 2 | Limiter lease (tenant budget) + local GCRA cells | The 95% of legitimate decisions; exact per tenant | one limiter hop, no network |
 | 3 | Limiter strict (Redis `EVALSHA`) | Quota, money endpoints, concurrency | one Redis round trip |
 
-Only after all four do you add replicas (§12.8). The trap is inverted: teams add Redis capacity first, because that is the component they can see.
+Only after all four do you add replicas (§12.7). The trap is inverted: teams add Redis capacity first, because that is the component they can see.
 
 ### 12.2 Tier 0 is where an attack dies
 

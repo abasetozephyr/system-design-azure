@@ -57,7 +57,7 @@ An API platform's rate limiter: it decides every request's admission at the edge
 | **Reliability** | Decide always, degrade on purpose | Fail open with a cap for availability limits, fail closed for quota and money limits (§13.3) | Up to 2 s of rate of over-admission after a single failure; a wrong deny during a shadow-mode mistake |
 | **Security** | Zero Trust from the edge to the cells | No caller identity from a header; no secret in an image; private endpoints only | A tuned-out WAF allows abuse the limiter then must absorb; API key leakage by a customer |
 | **Cost Optimization** | Spend at the edge, not at the origin | Tier 0 refuses floods before they are billable (§12.2) | Edge request charges dominate and scale with traffic, not with value |
-| **Operational Excellence** | Two release trains, both reversible | Policy ships through a compiler with `effective_at` and a rollback that takes one call (§8.7) | A bad policy still reaches every pod in ≤ 90 s |
+| **Operational Excellence** | Two release trains, both reversible | Policy ships through a compiler with `effective_at` and a rollback that takes one call (§8.5) | A bad policy still reaches every pod in ≤ 90 s |
 | **Performance Efficiency** | No network on the hot path | Leases and local GCRA cells carry 95% of decisions (§12.1) | A new pod is useless until its first lease lands (§3.6) |
 
 ---
@@ -82,7 +82,7 @@ An API platform's rate limiter: it decides every request's admission at the edge
 | 1 | WAF false positive | Medium | One ASN or region blocked | block-rate alert per ASN | tuned rules, allow list, sampled review (SE:11) | Minutes of blocked traffic |
 | 2 | Gateway replica loss | High (routine) | Tier-1 counters reset | gateway 5xx, origin health | other replicas; tier 2 is the truth | Plan limit loose for seconds |
 | 3 | Limiter pod crash | High | Its in-flight decisions | readiness, 5xx | other pods; lease expiry 3 s | ≤ 3 s over-admission |
-| 4 | Bad bundle published | Medium | Every customer's limits wrong | deny ratio change after publish | boundary rollback (§8.7) | ≤ 90 s of wrong limits |
+| 4 | Bad bundle published | Medium | Every customer's limits wrong | deny ratio change after publish | boundary rollback (§8.10.4) | ≤ 90 s of wrong limits |
 | 5 | Redis shard loss | Medium | Strict decisions for its tenants | Redis errors | replica promotion, L1 | Strict denies closed for seconds |
 | 6 | Redis memory exhaustion | Low if alarmed | **Silent counter loss if eviction is on** | memory > 70% | `noeviction`; alarm instead of eviction | None, by design |
 | 7 | Redis restore (PITR) | Low | Consumption rewound | rollup vs cell mismatch | §8.10 runbook | Up to one period of drift |
@@ -266,7 +266,7 @@ Two choices cost more and are still right, and a review should confirm both rath
 
 ### 6.1 Infrastructure as code (OE:05)
 
-Declarative Bicep, one module per resource family, parameters per environment (`*.bicepparam`), deployment stacks so that deleting the stack is a supported operation, and `what-if` in the pipeline for every change. The module tree is in §8.5. No portal changes in production: a change that is not in the repository does not exist, and drift is detected by a scheduled `what-if` against production.
+Declarative Bicep, one module per resource family, parameters per environment (`*.bicepparam`), deployment stacks so that deleting the stack is a supported operation, and `what-if` in the pipeline for every change. The module tree is in §8.4. No portal changes in production: a change that is not in the repository does not exist, and drift is detected by a scheduled `what-if` against production.
 
 ### 6.2 Supply chain and pipeline (OE:06)
 
@@ -519,24 +519,24 @@ Staging runs the **same policy bundle** as production and the same chaos suite, 
 
 The Container Apps core quota is the limit that bites first at 3× peak, and it is a support request, not a scale event — which is why it is checked in this table rather than discovered during an incident.
 
-### 8.9 DR runbooks
+### 8.10 DR runbooks
 
-**8.9.1 Zone loss.** Expected: one zone's replicas lost. Steps: confirm Front Door origin health; confirm the limiter's zone spread (the fleet is spread, so no tier is fully lost); confirm Redis replica promotion and watch `p99` for 5 minutes; no action if the deny ratio is flat. Assertion to record: zero 5xx on non-strict routes.
+**8.10.1 Zone loss.** Expected: one zone's replicas lost. Steps: confirm Front Door origin health; confirm the limiter's zone spread (the fleet is spread, so no tier is fully lost); confirm Redis replica promotion and watch `p99` for 5 minutes; no action if the deny ratio is flat. Assertion to record: zero 5xx on non-strict routes.
 
-**8.9.2 Region loss.** Steps: 1) Front Door origin group fails over — verify by the origin health probe, not by DNS. 2) Promote the global quota owner: the tenant monthly quota cell is owned by a named region; promotion is `POST /v1/admin/quotas:promote` (owner change in the bundle metadata), and the new owner takes the rollup total when it is ahead of the cell. 3) Redis in the lost region is restored from geo-replication when it returns; expect a rewound counter and follow 8.9.3 for quota. 4) Ramp: 30% traffic for 5 minutes, then normal.
+**8.10.2 Region loss.** Steps: 1) Front Door origin group fails over — verify by the origin health probe, not by DNS. 2) Promote the global quota owner: the tenant monthly quota cell is owned by a named region; promotion is `POST /v1/admin/quotas:promote` (owner change in the bundle metadata), and the new owner takes the rollup total when it is ahead of the cell. 3) Redis in the lost region is restored from geo-replication when it returns; expect a rewound counter and follow 8.10.3 for quota. 4) Ramp: 30% traffic for 5 minutes, then normal.
 
-**8.9.3 Redis data loss or a restore.** This is the runbook that exists because a restore rewinds consumption:
+**8.10.3 Redis data loss or a restore.** This is the runbook that exists because a restore rewinds consumption:
 1. Restore the cluster to T-0. Cells are now *behind* reality.
 2. Hold the fleet at L2 (fail open with the cap) so nothing is served from rewind state.
 3. Re-establish consumption: replay `decision_events` from T-0 to now for quota metrics (idempotent on `(occurred_at, decision_id)`); for rate cells, do nothing — a rate cell's state is seconds old by definition.
 4. Reconcile quota per `(tenant, key, metric)`: take `max(cell, rollup)`. Over-counting is the safe direction; under-counting is free capacity.
 5. Ramp L2 → L0 over 60 seconds, watching the deny ratio.
 
-**8.9.4 Accidental policy deletion or a bad bundle.** Steps: identify the last good `bundle_id`; `POST /v1/policies/{id}:rollback` (effective at the next boundary) or restore the bundle pointer in Blob; watch the deny ratio return to baseline within 90 seconds; then write the review. Versions are immutable, so nothing is lost — only the pointer.
+**8.10.4 Accidental policy deletion or a bad bundle.** Steps: identify the last good `bundle_id`; `POST /v1/policies/{id}:rollback` (effective at the next boundary) or restore the bundle pointer in Blob; watch the deny ratio return to baseline within 90 seconds; then write the review. Versions are immutable, so nothing is lost — only the pointer.
 
-**8.9.5 Key compromise.** API key: revoke, audit that key's decisions for the last 30 days, notify the tenant with the decision ids. Bundle signing key: switch verification to the second key, re-sign, audit every bundle load in the last 24 hours.
+**8.10.5 Key compromise.** API key: revoke, audit that key's decisions for the last 30 days, notify the tenant with the decision ids. Bundle signing key: switch verification to the second key, re-sign, audit every bundle load in the last 24 hours.
 
-### 8.10 First deployment order (what actually happens the first time)
+### 8.11 First deployment order (what actually happens the first time)
 
 1. Platform: resource groups, policies, budgets, Log Analytics, Key Vault, ACR.
 2. Data: PostgreSQL, Cosmos DB, Event Hubs, Blob, Redis — created before anything that depends on them.
@@ -587,7 +587,7 @@ The Container Apps core quota is the limit that bites first at 3× peak, and it 
 | RE:06 Scaling | ☑ | §3.5; scale on concurrency and lag, never CPU |
 | RE:07 Self-preservation | ☑ | §3.4: lease bound, emergency cap, circuit, bypass level |
 | RE:08 Reliability testing | ☑ | §3.6 and the design's §13.8 suite |
-| RE:09 Disaster recovery | ☑ | §3.7 and the runbooks in §8.9 |
+| RE:09 Disaster recovery | ☑ | §3.7 and the runbooks in §8.10 |
 | RE:10 Monitoring | ☑ | §3.8, the SLO burn model and the three dashboards |
 
 ### 10.2 Security
@@ -631,7 +631,7 @@ The Container Apps core quota is the limit that bites first at 3× peak, and it 
 | Code | Status | Evidence |
 | --- | --- | --- |
 | OE:01 DevOps culture | ☑ | blameless reviews within five working days, action items with dates |
-| OE:02 Standard operations | ☑ | runbooks §8.9 and §4.7, standard dashboards |
+| OE:02 Standard operations | ☑ | runbooks §8.10 and §4.7, standard dashboards |
 | OE:03 Development practices | ☑ | contract tests, expand/contract migrations, policy rehearsals in staging |
 | OE:04 Tools and processes | ☑ | one pipeline, one module tree, one dashboard set |
 | OE:05 Infrastructure as code | ☑ | §6.1, module tree §8.4, deployment stacks, drift detection |
