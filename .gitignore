@@ -2,3 +2,8 @@ node_modules/
 dist/
 .DS_Store
 *.local
+
+# the narration pipeline's build outputs: the audio itself is committed
+narration/.cache/
+narration/.out/
+narration/manifest.json
