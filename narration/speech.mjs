@@ -20,6 +20,8 @@ const GLOSSARY = [
   [/\bRPO\b/g, 'R P O'],
   [/\bKEDA\b/g, 'Kedda'],
   [/\bAAD\b/g, 'A A D'],
+  [/\bHMAC\b/g, 'H M A C'],
+  [/\bPSP\b/g, 'P S P'],
   [/\bDDL\b/g, 'D D L'],
   [/\bAPIs\b/g, 'A P Is'],
   [/\bAPI\b/g, 'A P I'],

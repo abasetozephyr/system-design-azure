@@ -5,14 +5,14 @@ episodes, generated once by a GitHub Actions workflow with `tts-1`, served from 
 preview as a player page at `/listen/` and as a podcast feed at `/feed.xml`.
 
 Decisions taken while planning: **verbatim prose** (no rewrite pass, code and tables dropped),
-**all 8 markdown files**, **both** a player page and a podcast feed, **cheapest standard voice**
+**every markdown file**, **both** a player page and a podcast feed, **cheapest standard voice**
 (`tts-1`).
 
 ## 1. What is there today, and the constraints that shape this
 
-- 8 markdown files, 4,109 lines: `realtime-gaming-leaderboard/system-design.md` (1,478),
-  `rate-limiter/system-design.md` (1,731), `rate-limiter/azure-deployment-design.md` (666), and
-  five READMEs. They are dense with tables, code and diagram captions.
+- The markdown files are dense with tables, code and diagram captions: two long system
+  designs, a deployment design, a second design that is a drop's inventory, and the READMEs
+  of the labs and the kits.
 - The preview builds from the repository root: `index.html` is the rate-limiter lab (Vite + React,
   `base: './'`, output `dist/`). Anything published has to go through that build.
 - There is no `public/` folder yet. Vite copies one to `dist/` as is, which is how plain HTML, JS
@@ -39,8 +39,10 @@ A `###` subsection is spoken as a cue ("8.1. Key space") and, later, becomes a s
 | 6 Rate limiter kit | `rate-limiter/README.md` | 4 |
 | 7 Simulator | `rate-limiter/simulator/README.md` | 6 |
 | 8 Counter lab | `distributed-counter-lab/README.md` | 7 |
+| 9 Flash-sale inventory | `flash-sale-inventory/system-design.md` | counted by the plan job |
+| 10 Flash-sale kit | `flash-sale-inventory/README.md` | counted by the plan job |
 
-Roughly 55–65 episodes, and ~4–5 hours of speech once tables and code are removed.
+Roughly 70–80 episodes, and ~5–6 hours of speech once tables and code are removed.
 
 **What is spoken, verbatim.**
 

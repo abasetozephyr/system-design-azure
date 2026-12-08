@@ -49,6 +49,18 @@ export const DOCS = [
     title: 'Distributed counter lab',
     path: 'distributed-counter-lab/README.md',
   },
+  {
+    slug: 'flash-sale',
+    season: 9,
+    title: 'Flash-sale inventory',
+    path: 'flash-sale-inventory/system-design.md',
+  },
+  {
+    slug: 'flash-sale-kit',
+    season: 10,
+    title: 'Flash-sale inventory, the design kit',
+    path: 'flash-sale-inventory/README.md',
+  },
 ];
 
 export const docPath = (doc) => join(REPO_ROOT, doc.path);

@@ -1,6 +1,6 @@
 # Narration — the design docs, read aloud
 
-Turns the eight markdown files in this repository into MP3 episodes, so the
+Turns the ten markdown files in this repository into MP3 episodes, so the
 designs can be listened to while travelling. One episode per `##` chapter, one
 collection (a podcast season) per file, the prose exactly as written: fenced code
 and tables are dropped, a chapter with almost no prose joins its neighbour.
