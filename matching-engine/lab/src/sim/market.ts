@@ -38,6 +38,8 @@ const ICEBERG_CLIENT = 'ICEBERG-01';
 
 export class MarketSimulator {
   aggression = 1;
+  /** Resting orders the book may reach before the flow sheds depth instead. */
+  maxResting = 500;
   private readonly book: OrderBook;
   private readonly spec: SymbolSpec;
   private rand: () => number;
@@ -89,6 +91,14 @@ export class MarketSimulator {
   }
 
   private action(): EngineEvent[] {
+    // A book that only ever gains size is not a market: makers re-quote and pull
+    // stale depth all day. Past the cap, this stands in for that churn, which is
+    // what keeps the ladder, the queue panel and the per-frame invariant check
+    // bounded however long the page runs.
+    if (this.book.restingCount() >= this.maxResting) {
+      const evicted = this.evictOldest();
+      if (evicted.length > 0) return evicted;
+    }
     const roll = this.rand();
     if (roll < 0.3) return this.quote();
     if (roll < 0.62) return this.cross();
@@ -177,11 +187,24 @@ export class MarketSimulator {
     return this.book.cancel(id);
   }
 
+  /** Pull the longest-resting order: the depth a maker would refresh first. */
+  private evictOldest(): EngineEvent[] {
+    for (const id of this.live) {
+      this.live.delete(id);
+      const events = this.book.cancel(id);
+      if (events.some((event) => event.kind === 'cancel')) return events;
+    }
+    return [];
+  }
+
   private place(request: OrderRequest): EngineEvent[] {
     const events = this.book.submit(request);
     for (const event of events) {
       if (event.kind === 'rest') this.live.add(event.orderId);
       if (event.kind === 'cancel' || event.kind === 'reject') this.live.delete(event.orderId);
+      // A taker that fills completely leaves the book. Keeping its id here would
+      // make the cancel policy and the depth cap pick orders that no longer exist.
+      if (event.kind === 'fill' && event.remaining === 0) this.live.delete(event.orderId);
     }
     return events;
   }

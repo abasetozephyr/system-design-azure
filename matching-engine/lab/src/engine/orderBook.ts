@@ -216,21 +216,37 @@ export class OrderBook {
       // reason venues allow this special case.
       const level = this.levelOf(slot.side, slot.level);
       if (level) level.qty += nextQty - slot.remaining;
-      slot.remaining = nextQty;
-      slot.qty = nextQty;
+      this.resizeSlot(slot, nextQty);
       events.push({ kind: 'amend', orderId, price: slot.price, qty: nextQty, lostPriority: false });
       return events;
     }
 
     const level = this.levelOf(slot.side, slot.level);
     if (level) this.detach(slotIdx);
-    slot.remaining = nextQty;
-    slot.qty = nextQty;
+    this.resizeSlot(slot, nextQty);
     slot.price = nextPrice;
     slot.seq = this.seq++;
     this.restSlot(slotIdx, slot.side, nextPrice);
     events.push({ kind: 'amend', orderId, price: nextPrice, qty: nextQty, lostPriority: true });
     return events;
+  }
+
+  /**
+   * Resize a resting order in place (both its original size and its remaining).
+   * For an iceberg, re-derive the displayed slice too: every other path keeps
+   * display + hidden equal to remaining by construction, and an amend is the one
+   * command that can lower the size without a fill, so it has to do that
+   * arithmetic explicitly. The slice already on display is kept: shrinking an
+   * iceberg hides size, it does not hand the market a fresh slice at the front
+   * of the queue.
+   */
+  private resizeSlot(slot: Slot, size: number): void {
+    slot.qty = size;
+    slot.remaining = size;
+    if (slot.peak > 0) {
+      slot.display = Math.min(slot.display, size);
+      slot.hidden = size - slot.display;
+    }
   }
 
   // ----------------------------------------------------------------- auction
@@ -280,13 +296,16 @@ export class OrderBook {
     }
 
     // Whatever did not trade stays in the book, in arrival order, so the book
-    // opens with the same queue the auction ended with.
+    // opens with the same queue the auction ended with. It goes back in through
+    // the normal path: a leftover can be priced through the continuous book,
+    // and resting it there unchecked would cross the market.
     const leftovers = [...this.auctionOrders]
       .filter((order) => order.remaining > 0)
       .sort((a, b) => a.seq - b.seq);
 
     this.auctionOrders = [];
     this.auctionIndex.clear();
+    this.mode = 'continuous';
 
     for (const order of leftovers) {
       if (order.market) {
@@ -294,29 +313,24 @@ export class OrderBook {
         events.push({ kind: 'cancel', orderId: order.id, qty: order.remaining, reason: 'market remainder after auction' });
         continue;
       }
-      const request: OrderRequest = {
-        id: order.id,
-        client: order.client,
-        side: order.side,
-        type: 'limit',
-        tif: 'GTC',
-        qty: order.remaining,
-        price: order.price,
-      };
-      const idx = this.allocate(request, order.side, order.price);
-      if (idx >= 0) {
-        events.push({
-          kind: 'rest',
-          orderId: order.id,
-          price: order.price,
+      this.execute(
+        {
+          id: order.id,
+          client: order.client,
+          side: order.side,
+          type: 'limit',
+          tif: 'GTC',
           qty: order.remaining,
-          seq: this.slots[idx].seq,
-          display: order.remaining,
-        });
-      }
+          price: order.price,
+        },
+        events
+      );
     }
 
-    this.mode = 'continuous';
+    // A leftover that trades can trigger a stop, exactly as any other trade
+    // does, so the auction settles stops before it returns.
+    this.settleStops(events);
+
     events.unshift({
       kind: 'auction',
       price: clearing,

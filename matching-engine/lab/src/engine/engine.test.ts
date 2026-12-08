@@ -3,6 +3,7 @@ import { computeUncross } from './auction';
 import { OrderBook } from './orderBook';
 import { TradingNode } from './sequencer';
 import { mulberry32 } from './rng';
+import { MarketSimulator, symbolByTicker } from '../sim/market';
 import type { Allocation, OrderRequest } from './types';
 
 function makeBook(allocation: Allocation = 'fifo', stp: 'off' | 'cancel-resting' = 'off'): OrderBook {
@@ -197,6 +198,45 @@ describe('iceberg', () => {
   });
 });
 
+describe('iceberg amend accounting', () => {
+  it('re-derives the displayed slice when an amend shrinks the order', () => {
+    const book = makeBook();
+    book.submit(order(1, 'sell', 101, 1_000, { displayQty: 200 }));
+    book.amend(1, { qty: 500 });
+
+    const [entry] = book.queueAt('sell', 101);
+    expect(entry.remaining).toBe(500);
+    expect(entry.display + entry.hidden).toBe(entry.remaining);
+    expect(entry.display).toBe(200);
+    expect(entry.hidden).toBe(300);
+    expect(book.invariants()).toEqual([]);
+  });
+
+  it('re-derives the slice when a repricing amend also shrinks the order', () => {
+    const book = makeBook();
+    book.submit(order(1, 'sell', 101, 1_000, { displayQty: 200 }));
+    book.amend(1, { price: 102, qty: 450 });
+
+    const [entry] = book.queueAt('sell', 102);
+    expect(entry.remaining).toBe(450);
+    expect(entry.display + entry.hidden).toBe(entry.remaining);
+    expect(entry.display).toBe(200);
+    expect(entry.hidden).toBe(250);
+    expect(book.invariants()).toEqual([]);
+  });
+
+  it('still fills the amended order slice by slice', () => {
+    const book = makeBook();
+    book.submit(order(1, 'sell', 101, 1_000, { displayQty: 200 }));
+    book.amend(1, { qty: 500 });
+    book.submit(order(2, 'buy', 101, 500));
+
+    expect(book.trades.map((trade) => trade.qty)).toEqual([200, 200, 100]);
+    expect(book.totalQty()).toBe(0);
+    expect(book.invariants()).toEqual([]);
+  });
+});
+
 describe('stops', () => {
   it('arms a stop away from the touch and fires it on the trade price', () => {
     const book = makeBook();
@@ -282,6 +322,59 @@ describe('auction', () => {
     expect(book.trades).toHaveLength(3);
     expect(book.snapshot().bestAsk).toBe(105);
     expect(book.snapshot().bestBid).toBe(0);
+    expect(book.invariants()).toEqual([]);
+  });
+});
+
+describe('auction leftovers and the continuous book', () => {
+  it('matches a leftover through the book instead of crossing it', () => {
+    const book = makeBook();
+    book.submit(order(1, 'sell', 103, 100));
+    book.enterAuction();
+    book.submit(order(2, 'buy', 105, 100));
+
+    const events = book.uncross(100);
+
+    // The leftover lifts the resting offer rather than resting above it: an
+    // auction that ends with a crossed book published a locked market.
+    expect(book.trades.map((trade) => [trade.price, trade.qty])).toEqual([[103, 100]]);
+    expect(book.snapshot().bestBid).toBe(0);
+    expect(book.snapshot().bestAsk).toBe(0);
+    expect(events.some((event) => event.kind === 'fill' && event.orderId === 2)).toBe(true);
+    expect(book.invariants()).toEqual([]);
+  });
+
+  it('leaves the book uncrossed however the leftovers are priced (fuzz)', () => {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const book = makeBook();
+      const rand = mulberry32(seed);
+      for (let id = 1; id <= 40; id += 1) {
+        book.submit(
+          order(id, rand() < 0.5 ? 'buy' : 'sell', 90 + Math.floor(rand() * 20), 100 + Math.floor(rand() * 400))
+        );
+      }
+      book.enterAuction();
+      for (let id = 100; id < 160; id += 1) {
+        book.submit(
+          order(id, rand() < 0.5 ? 'buy' : 'sell', 90 + Math.floor(rand() * 20), 100 + Math.floor(rand() * 400))
+        );
+      }
+      book.uncross(100);
+
+      expect(book.invariants(), `seed ${seed}`).toEqual([]);
+    }
+  });
+});
+
+describe('simulated flow keeps the book bounded', () => {
+  it('sheds depth at the cap instead of growing without limit', () => {
+    const book = makeBook();
+    const sim = new MarketSimulator(book, symbolByTicker('ACME'), 7);
+    sim.seed();
+    sim.step(12_000);
+
+    expect(book.restingCount()).toBeLessThanOrEqual(sim.maxResting);
+    expect(book.restingCount()).toBeGreaterThan(100);
     expect(book.invariants()).toEqual([]);
   });
 });
