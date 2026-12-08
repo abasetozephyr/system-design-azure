@@ -13,5 +13,5 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "include": ["rate-limiter/simulator/src", "vite.config.ts"]
+  "include": ["rate-limiter/simulator/src", "matching-engine/lab/src", "vite.config.ts"]
 }
