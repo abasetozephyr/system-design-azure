@@ -74,6 +74,12 @@ export class MarketSimulator {
     this.quoteBothSides();
   }
 
+  /** Put a market maker on both sides so the seed book has a touch. */
+  private quoteBothSides(): void {
+    this.quote();
+    this.quote();
+  }
+
   step(actions = 1): EngineEvent[] {
     const events: EngineEvent[] = [];
     for (let i = 0; i < actions; i += 1) {

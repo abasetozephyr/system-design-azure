@@ -150,16 +150,14 @@ export function ArchitecturePage() {
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => {
-      setStep((previous) => {
-        if (previous + 1 >= scenario.steps.length) {
-          setPlaying(false);
-          return previous;
-        }
-        return previous + 1;
-      });
+      setStep((previous) => Math.min(previous + 1, scenario.steps.length - 1));
     }, 3200);
     return () => window.clearInterval(timer);
   }, [playing, scenario.steps.length]);
+
+  useEffect(() => {
+    if (playing && step >= scenario.steps.length - 1) setPlaying(false);
+  }, [playing, step, scenario.steps.length]);
 
   return (
     <section className="page-body">

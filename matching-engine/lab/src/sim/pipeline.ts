@@ -98,12 +98,17 @@ export class PipelineSim {
     report.rejected = 0;
 
     // 1. Clients send orders. Above the gateway's queue cap the excess is shed
-    //    with an immediate "throttled" answer, not parked in memory.
+    //    with an immediate "throttled" answer, not parked in memory. A venue
+    //    also stops admitting when its own book is saturated: an unbounded book
+    //    is the same failure as an unbounded queue.
     this.accumulator += (this.config.arrivalsPerSecond * dtMs) / 1000;
     while (this.accumulator >= 1) {
       this.accumulator -= 1;
       report.arrivals += 1;
-      if (this.queue.length >= this.config.gatewayQueueCap) {
+      if (
+        this.queue.length >= this.config.gatewayQueueCap ||
+        this.node.primary.restingCount() > 30_000
+      ) {
         report.shedAtGateway += 1;
         continue;
       }
@@ -147,14 +152,21 @@ export class PipelineSim {
 
   private makeOrder(): OrderRequest {
     const side = this.rand() < 0.5 ? 'buy' : 'sell';
-    const drift = Math.round((this.rand() - 0.5) * this.config.referencePrice * 0.01);
-    const price = Math.max(1, this.config.referencePrice + drift);
+    // Most retail flow is IOC: fill what you can, cancel the rest. A market in
+    // which every order rested would grow a book without bound, which is a
+    // property of this model, not of a real venue.
+    const tif = this.rand() < 0.8 ? 'IOC' : 'GTC';
+    const drift = Math.round(this.rand() * 30);
+    const price =
+      side === 'buy'
+        ? this.config.referencePrice + drift
+        : Math.max(1, this.config.referencePrice - drift);
     return {
       id: this.nextId++,
       client: this.rand() < 0.2 ? 'HFT-FLOW' : 'RETAIL-APP',
       side,
       type: 'limit',
-      tif: 'GTC',
+      tif,
       qty: 100 + Math.floor(this.rand() * 900),
       price,
     };

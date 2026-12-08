@@ -191,7 +191,7 @@ export function BookPage() {
     const events = engine.book.submit({ ...request, id, client: request.client ?? 'YOU' });
     setLog(explain(events, spec.tickSize));
     const resting = events.find((event) => event.kind === 'rest');
-    lastResting.current = resting ? resting.orderId : null;
+    lastResting.current = resting && resting.kind === 'rest' ? resting.orderId : null;
     refresh();
   };
 
