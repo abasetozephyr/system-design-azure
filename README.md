@@ -15,7 +15,17 @@ System design walkthroughs with interactive diagrams for the Azure services that
 
 ## The published site
 
-GitHub Pages serves the whole repository as one static site. The root is a landing page, the labs sit under their own paths, and the interactive flow pages keep their folder names. The workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds `dist/` on every push to `main` and publishes it. GitHub Pages serves it at <https://abasetozephyr.github.io/system-design-azure/> once the workflow has run.
+GitHub Pages serves the whole repository as one static site. The root is a landing page, the labs sit under their own paths, and the interactive flow pages keep their folder names. The site is live at <https://abasetozephyr.github.io/system-design-azure/>.
+
+Every push to `main` starts the [`pages`](.github/workflows/pages.yml) workflow. It runs `npm ci` and `npm run build`, then pushes `dist/` to the `gh-pages` branch. Pages serves that branch, so the site updates with no manual step.
+
+If GitHub Actions cannot run, publish with one command:
+
+```bash
+npm run publish:site   # build, then push dist/ to gh-pages
+```
+
+Pages rebuilds the site from `gh-pages` in about a minute. Use **Settings → Pages → Build and deployment** to check the source: branch `gh-pages`, folder `/`.
 
 | Page | Path |
 | --- | --- |
