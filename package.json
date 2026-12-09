@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "publish:site": "bash scripts/publish-gh-pages.sh"
   },
   "dependencies": {
     "react": "18.3.1",
