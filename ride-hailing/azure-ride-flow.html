@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0d14">
+<title>Azure request flow — ride-hailing</title>
+<style>
+  :root{
+    --bg:#0a0d14; --bg2:#0d1220; --panel:#10182a; --panel2:#131d33;
+    --line:#1e2b45; --text:#e6eefc; --muted:#93a6c4; --dim:#64789a;
+    --accent:#3dd6d0; --danger:#f87171;
+    --k-client:#8f9bea; --k-edge:#4c8dff; --k-gw:#8b7bf0; --k-compute:#22b8a6;
+    --k-data:#f0a13a; --k-async:#b46bf0; --k-ops:#7f8ba8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 700px at 60% -10%, #14213f 0%, var(--bg) 60%);
+    color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:rgba(10,13,20,.85); backdrop-filter:blur(8px);
+  }
+  .brand{display:flex; align-items:baseline; gap:10px}
+  .brand strong{font-size:15px; letter-spacing:.2px}
+  .brand span{color:var(--muted); font-size:12px}
+  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  button{
+    font:inherit; font-size:12.5px; color:var(--text); background:#141f33;
+    border:1px solid var(--line); border-radius:9px; padding:6px 11px; cursor:pointer;
+  }
+  button:hover{border-color:#41619e; background:#1b2745}
+  .counter{color:var(--muted); font-size:12px; min-width:56px; text-align:center}
+  .app{flex:1; min-height:0; display:grid; grid-template-columns:250px minmax(0,1fr) 380px}
+  aside{overflow:auto; background:var(--bg2)}
+  #scenarios{border-right:1px solid var(--line); padding:14px 12px}
+  #panel{border-left:1px solid var(--line); padding:14px 14px 28px}
+  .eyebrow{font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:4px}
+  h2{font-size:13px; margin:0 0 6px}
+  h3{font-size:12.5px; margin:0 0 8px}
+  .muted{color:var(--muted); font-size:12px; margin:0 0 10px}
+  .scen{
+    display:block; width:100%; text-align:left; margin-bottom:6px; padding:8px 10px;
+    background:transparent; border:1px solid transparent; border-radius:9px; cursor:pointer; color:var(--text);
+  }
+  .scen:hover{background:var(--panel)}
+  .scen.active{background:var(--panel2); border-color:#3f7fd0}
+  .scen b{display:block; font-size:12.5px; font-weight:600}
+  .scen i{display:block; font-size:11px; color:var(--muted); font-style:normal; margin-top:2px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px}
+  .stephead{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); margin:2px 0 6px}
+  .stephead b{color:var(--accent); font-size:12px; font-weight:600}
+  #stepTitle{font-size:14px; margin:0 0 6px}
+  #stepText{font-size:12.5px; color:#c8d5f0; margin:0 0 10px}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+  .chip{font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--muted)}
+  .chip b{color:var(--text); font-weight:600}
+  .kv{display:grid; grid-template-columns:70px 1fr; gap:4px 10px; font-size:12px; margin:0}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0; color:#cdd9f2}
+  .bar{display:grid; grid-template-columns:16px 1fr 62px; gap:8px; align-items:center; font-size:11px; margin-bottom:4px; color:var(--muted)}
+  .bar .track{height:8px; background:#0b1226; border-radius:6px; overflow:hidden; border:1px solid #1b2848}
+  .bar .fill{display:block; height:100%; background:linear-gradient(90deg,#2f6fbb,#5ac8fa)}
+  .bar .v{text-align:right; color:#b9c8e6}
+  .canvaswrap{position:relative; min-width:0; min-height:0; overflow:hidden}
+  svg{width:100%; height:100%; display:block}
+  .legend{position:absolute; right:12px; bottom:12px; display:flex; flex-wrap:wrap; gap:4px 10px; max-width:70%;
+    font-size:10.5px; color:var(--dim); background:rgba(10,13,20,.72); padding:6px 9px; border-radius:9px; border:1px solid var(--line)}
+  .legend i{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px}
+  .edge{fill:none; stroke:#2b3a60; stroke-width:1.7; opacity:.6}
+  .edge.data{stroke:#6b4a2a}
+  .edge.async{stroke:#4a3a70}
+  .edge.side{stroke:#2a3552; stroke-dasharray:4 5}
+  .edge.on{stroke:var(--accent); stroke-width:2.8; opacity:1; stroke-dasharray:8 8; animation:flow .85s linear infinite}
+  .edge.on.data{stroke:#f0a13a}
+  .edge.on.async{stroke:#c58bff}
+  @keyframes flow{from{stroke-dashoffset:0} to{stroke-dashoffset:-16}}
+  .edgeLabel{font-size:9.5px; fill:#6d80a8; text-anchor:middle}
+  .edgeLabel.on{fill:var(--accent)}
+  .node rect{fill:var(--k); fill-opacity:.1; stroke:var(--k); stroke-opacity:.55; stroke-width:1.2; transition:opacity .15s}
+  .node text{text-anchor:middle; fill:#e9efff; font-size:13px; font-weight:600; pointer-events:none}
+  .node .sub{fill:#93a4cc; font-size:10px; font-weight:400}
+  .node.dim{opacity:.24}
+  .node.on rect{fill-opacity:.26; stroke-opacity:1; stroke-width:2.2; filter:drop-shadow(0 0 10px var(--k))}
+  .k-client{--k:var(--k-client)} .k-edge{--k:var(--k-edge)} .k-gw{--k:var(--k-gw)}
+  .k-compute{--k:var(--k-compute)} .k-data{--k:var(--k-data)} .k-async{--k:var(--k-async)}
+  .k-ops{--k:var(--k-ops)}
+  input[type=range]{width:100%; accent-color:#5ac8fa; margin:4px 0 8px}
+  .big{font-size:18px; font-weight:600; color:#dfeaff}
+  .row{display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:3px 0}
+  .row b{color:var(--text); font-weight:600}
+  code{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:#a9c4ea; background:#0b1226; padding:1px 5px; border-radius:5px}
+  @media (max-width:1180px){
+    body{height:auto; overflow:auto}
+    .app{grid-template-columns:1fr; grid-template-rows:minmax(340px,50vh) auto auto}
+    #scenarios{order:2; border-right:none; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr; gap:6px}
+    #scenarios .eyebrow, #scenarios .legendbox{grid-column:1/-1}
+    #panel{order:3; border-left:none; border-top:1px solid var(--line)}
+    .canvaswrap{order:1}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure request flow</strong><span>ride-hailing · 3,000 requests/s · 2.5M location writes/s</span></div>
+  <div class="toolbar">
+    <button id="restart">Restart</button>
+    <button id="prev">Prev</button>
+    <button id="play">Play</button>
+    <button id="next">Next</button>
+    <span class="counter" id="counter">1 / 1</span>
+  </div>
+</header>
+
+<div class="app">
+  <aside id="scenarios">
+    <div class="eyebrow">Scenarios</div>
+    <div id="scenList"></div>
+    <div class="eyebrow" style="margin-top:14px">Legend</div>
+    <div class="legendbox" style="font-size:11px; color:var(--muted); line-height:1.9">
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-client);margin-right:6px"></i>Rider, driver, provider</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-edge);margin-right:6px"></i>Front Door</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-gw);margin-right:6px"></i>Gateways and APIs</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-compute);margin-right:6px"></i>Dispatch, trip, routing</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-data);margin-right:6px"></i>State and money</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-async);margin-right:6px"></i>Streams</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-ops);margin-right:6px"></i>Ops and analytics</div>
+    </div>
+  </aside>
+
+  <div class="canvaswrap">
+    <svg id="canvas" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet">
+      <g id="edges"></g>
+      <g id="nodes"></g>
+    </svg>
+    <div class="legend">Click a resource · ← → to step</div>
+  </div>
+
+  <aside id="panel">
+    <div class="card">
+      <div class="eyebrow" id="scEyebrow">Scenario</div>
+      <h2 id="scTitle"></h2>
+      <p class="muted" id="scSummary"></p>
+      <div class="stephead"><span id="stepIndex"></span><b id="stepLat"></b></div>
+      <h3 id="stepTitle"></h3>
+      <p id="stepText"></p>
+      <div class="chips" id="chips"></div>
+      <dl class="kv" id="kv"></dl>
+    </div>
+
+    <div class="card">
+      <h3>Where the time goes</h3>
+      <div id="budget"></div>
+    </div>
+
+    <div class="card">
+      <h3>Capacity what-if</h3>
+      <p class="muted">Ride requests per second, globally. Drag to see what the real-time plane has to absorb.</p>
+      <input type="range" id="rps" min="300" max="8000" step="100" value="3000">
+      <div class="big"><span id="rpsOut">3,000</span> <span style="font-size:12px;color:var(--muted)">requests/s</span></div>
+      <div class="row"><span>Location writes/s (8M drivers)</span><b id="locOut"></b></div>
+      <div class="row"><span>Candidate searches/s</span><b id="candOut"></b></div>
+      <div class="row"><span>Routed ETAs/s</span><b id="etaOut"></b></div>
+      <div class="row"><span>Dispatch shards (100 req/s each)</span><b id="shardOut"></b></div>
+      <div class="row"><span>Trip rows/s</span><b id="tripOut"></b></div>
+      <div class="row"><span>Event Hubs PUs (1 MB/s each)</span><b id="puOut"></b></div>
+      <div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+        <span>Indicative run cost</span><b id="costOut"></b>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Illustrative model, not a quote. Verify SKUs and prices on the Azure pricing calculator.</p>
+    </div>
+
+    <div class="card" id="resourceCard">
+      <h3>Resource</h3>
+      <p class="muted">Click any node in the diagram to inspect the Azure service behind it.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var NODES = [
+    { id:"rider", x:30, y:120, w:200, h:110, kind:"client", title:["Rider app"], sub:["quote · tap · live map"] },
+    { id:"driver", x:30, y:320, w:200, h:110, kind:"client", title:["Driver app"], sub:["position every 4 s"] },
+    { id:"frontdoor", x:280, y:200, w:230, h:130, kind:"edge", title:["Azure Front Door"], sub:["Premium · WAF · city routing"] },
+    { id:"apim", x:560, y:60, w:230, h:120, kind:"gw", title:["API Management"], sub:["JWT · quota · self-hosted"] },
+    { id:"api", x:560, y:230, w:230, h:130, kind:"gw", title:["Ride API"], sub:["quote check · trip created"] },
+    { id:"trip", x:840, y:230, w:230, h:130, kind:"compute", title:["Trip service"], sub:["actor per trip · version"] },
+    { id:"dispatch", x:840, y:60, w:230, h:130, kind:"compute", title:["Dispatch shard"], sub:["cells · lease · offers"] },
+    { id:"ing", x:840, y:560, w:230, h:140, kind:"compute", title:["Location ingest"], sub:["2.5M/s · coalesced 100 ms"] },
+    { id:"route", x:1110, y:230, w:230, h:120, kind:"compute", title:["Routing and ETA"], sub:["15k queries/s · fallback"] },
+    { id:"redis", x:1110, y:60, w:230, h:130, kind:"data", title:["Managed Redis"], sub:["driver state · leases"] },
+    { id:"cosmos", x:1110, y:420, w:230, h:140, kind:"data", title:["Cosmos DB"], sub:["trips · partition by city"] },
+    { id:"sql", x:1110, y:620, w:230, h:130, kind:"data", title:["Azure SQL"], sub:["ledger · failover group"] },
+    { id:"pay", x:840, y:420, w:230, h:130, kind:"compute", title:["Payment service"], sub:["authorise · capture once"] },
+    { id:"eh", x:1370, y:60, w:210, h:130, kind:"async", title:["Event Hubs"], sub:["trip events · city key"] },
+    { id:"adx", x:1370, y:230, w:210, h:120, kind:"ops", title:["Data Explorer"], sub:["live ops · ETA curves"] },
+    { id:"push", x:560, y:420, w:230, h:120, kind:"async", title:["Notification Hubs"], sub:["offers · 14M devices"] },
+    { id:"psp", x:280, y:620, w:230, h:120, kind:"client", title:["Payment provider"], sub:["card · tokens · webhooks"] },
+    { id:"ops", x:30, y:560, w:200, h:120, kind:"ops", title:["Ops console"], sub:["city supply, demand, surge"] }
+  ];
+
+  var INFO = {
+    rider: { service:"Rider app", tier:"6M concurrent sessions at the peak",
+      role:["Sends one request per tap with an idempotency key","Holds the quote it was shown; the server validates it","Reconnects, then resyncs the trip by sequence number"],
+      scale:"A session lasts minutes, so churn — not session count — is the load.",
+      fail:"Offline taps queue on the phone; the key makes the replay safe.",
+      doc:"§6, §15" },
+    driver: { service:"Driver app", tier:"8M online · 2M positions a second",
+      role:["Reports a position every 4 s, batched on radio wake","Accepts or declines an offer with a 12 s TTL","Queues accepts offline and replays them with the offer id"],
+      scale:"The largest write path in the design, and the one with the least tolerance for a round trip.",
+      fail:"A phone that dies mid-trip loses nothing: the trip record and breadcrumbs are durable.",
+      doc:"§7, §9.5" },
+    frontdoor: { service:"Azure Front Door Premium", tier:"anycast POPs · WAF in prevention",
+      role:["Terminates TLS at the nearest POP","Routes by city to a geo-pod and then a region","Applies WAF and per-device rate limits","Fails over in 60 s on a health probe"],
+      scale:"Every request and every position passes here; the POPs absorb the internet.",
+      fail:"A POP loss is an anycast shift, not an outage.",
+      doc:"§5.1, §17.4" },
+    apim: { service:"API Management + self-hosted gateway", tier:"Premium control plane, gateways on AKS",
+      role:["Validates the JWT: issuer, audience, exp, scope","Applies the per-rider quota and request shaping","Adds the city and geo-pod to the routing context"],
+      scale:"The self-hosted gateway is the scale unit; one APIM unit cannot carry 3,000 requests/s with policies.",
+      fail:"A gateway pod death costs nothing: the request is retried.",
+      doc:"§6.2, §24" },
+    api: { service:"Ride API", tier:"AKS · stateless · three zones",
+      role:["Validates the quote: exists, unexpired, within tolerance","Creates the trip before any offer is sent","Returns 201 with the trip id in under 40 ms"],
+      scale:"12–120 pods at 1 vCPU; requests, not state, are the scale unit.",
+      fail:"A pod death is invisible; a retry carries the same idempotency key.",
+      doc:"§6.2" },
+    trip: { service:"Trip service", tier:"AKS stateful set · one actor per trip",
+      role:["Owns the trip state machine and its version","Writes the trip durably before the first offer","Emits one ordered history per trip"],
+      scale:"25M trips a day, 400k open at the peak; a mailbox per trip.",
+      fail:"A lost actor is replayed from its log; the trip survives every restart.",
+      doc:"§12, §13" },
+    dispatch: { service:"Dispatch shard", tier:"AKS · 300 cells · warm standby",
+      role:["Ring-searches the cell index for idle cars","One ETA search from the pickup, then the top five","Takes the driver lease with a compare-and-set"],
+      scale:"40 shards per metro; a 2 s round; the optimum on a batch of tens.",
+      fail:"A wedged shard costs one offer TTL; a standby takes its cells in 30 s.",
+      doc:"§9, §13.2" },
+    ing: { service:"Location ingest", tier:"AKS · 100 pods · zone redundant",
+      role:["Validates accuracy, speed sanity and spoof score","Buffers 100 ms per cell, then replaces the latest position","Samples to the stream; never writes the dispatch path"],
+      scale:"2.5M writes a second, batched to 25k writes a second.",
+      fail:"Ingest lag degrades the ETA, not the ride.",
+      doc:"§7.2" },
+    route: { service:"Routing and ETA", tier:"AKS · nightly graph in memory",
+      role:["Answers one-to-many costs from a pickup","Adds traffic, turn costs and a correction model","Falls back to a geometric ETA when degraded"],
+      scale:"15,000 queries a second at 0.4 ms p50 and 5 ms p99.",
+      fail:"A routing outage is a worse ETA, flagged, never a blocked ride.",
+      doc:"§10" },
+    redis: { service:"Azure Managed Redis", tier:"Enterprise · zone redundant · 3 shards",
+      role:["Latest position per driver, one map write","Cell membership and idle supply per cell","Leases with a compare-and-set and a TTL"],
+      scale:"About 1 GB for the global fleet; one ring per city.",
+      fail:"A lost shard is rebuilt from five minutes of its city stream.",
+      doc:"§7, §13.5" },
+    cosmos: { service:"Azure Cosmos DB", tier:"partition cityId + time bucket",
+      role:["One row per trip, versioned, point-read by id","Multi-region writes inside the region quorum","The durable record a dispute is answered from"],
+      scale:"62 GB a day, 68 TB over three years, 25M point writes a day.",
+      fail:"A region write failure fails over in 30 s with RPO 0 inside the region.",
+      doc:"§14.2" },
+    sql: { service:"Azure SQL Business Critical", tier:"8 vCores · failover group",
+      role:["One ledger row per capture, idempotent by trip and version","The statement, payout and tax record","Reconciled daily against the provider file"],
+      scale:"25M captures a day; a small database with a large guarantee.",
+      fail:"A failover group holds money writes for a minute; the ride still ends.",
+      doc:"§14.1" },
+    pay: { service:"Payment service", tier:"AKS · provider-bound",
+      role:["Authorises the quoted amount at the request","Captures the final fare once, by key","Queues captures when the provider is slow"],
+      scale:"25M captures a day at 1–5 s; the provider sets the pace.",
+      fail:"A provider outage queues the money; the ride still completes.",
+      doc:"§7.3" },
+    eh: { service:"Event Hubs Premium", tier:"32 PUs · 7-day retention",
+      role:["One ordered event stream per trip","Partitioned by city for locality and residency","The replay source for a shard rebuild"],
+      scale:"1B events a day, 46k/s at the peak.",
+      fail:"A stream lag delays analytics and ops maps, never a ride.",
+      doc:"§14.3, §7.4" },
+    adx: { service:"Azure Data Explorer", tier:"one small cluster per geo-pod",
+      role:["Cell supply and demand, minute by minute","ETA error against reality","The post-incident timeline for one trip"],
+      scale:"30 days hot; hundreds of GB, not terabytes.",
+      fail:"An analytics outage costs the post-mortem, never the marketplace.",
+      doc:"§19.2" },
+    push: { service:"Notification Hubs", tier:"sharded per geo-pod by device range",
+      role:["Wakes a driver for an offer","Delivers a backgrounded rider an arrival","Falls back to polling, then SMS for safety"],
+      scale:"14M devices registered: the registry, not the send, is the limit.",
+      fail:"A push outage falls back to polling; nobody loses a ride.",
+      doc:"§15.4" },
+    psp: { service:"Payment provider", tier:"tokens · p95 1.8 s authorise",
+      role:["Holds the card; the platform holds a token","Authorises and captures with idempotency keys","Calls back with signed events, twice if it likes"],
+      scale:"A few thousand authorisations a second at the peak.",
+      fail:"A decline is a customer policy, not a platform outage.",
+      doc:"§18.3" },
+    ops: { service:"Ops console", tier:"live city state · per hexagon",
+      role:["Supply, demand, ETA and surge per hexagon","Kill switches per feature and per city","Break-glass to one trip, with an audit record"],
+      scale:"One city is the unit of operations, not the planet.",
+      fail:"The console being down is not the platform being down.",
+      doc:"§5.1, §19" }
+  };
+
+  var EDGES = [
+    { a:"rider", b:"frontdoor", kind:"main", label:"request" },
+    { a:"driver", b:"frontdoor", kind:"main", label:"position" },
+    { a:"frontdoor", b:"apim", kind:"main" },
+    { a:"frontdoor", b:"api", kind:"main" },
+    { a:"apim", b:"api", kind:"main" },
+    { a:"api", b:"trip", kind:"main", label:"create" },
+    { a:"trip", b:"dispatch", kind:"main", label:"dispatch" },
+    { a:"dispatch", b:"redis", kind:"data", label:"lease" },
+    { a:"dispatch", b:"route", kind:"data", label:"ETA" },
+    { a:"dispatch", b:"push", kind:"async", label:"offer" },
+    { a:"push", b:"driver", kind:"side" },
+    { a:"frontdoor", b:"ing", kind:"main", label:"ingest" },
+    { a:"ing", b:"redis", kind:"data", label:"latest" },
+    { a:"ing", b:"eh", kind:"async", label:"sampled" },
+    { a:"trip", b:"cosmos", kind:"data", label:"trip row" },
+    { a:"trip", b:"eh", kind:"async", label:"events" },
+    { a:"trip", b:"pay", kind:"data", label:"settle" },
+    { a:"pay", b:"psp", kind:"side" },
+    { a:"pay", b:"sql", kind:"data", label:"ledger" },
+    { a:"eh", b:"adx", kind:"side" },
+    { a:"adx", b:"ops", kind:"side" },
+    { a:"ops", b:"dispatch", kind:"side", label:"kill switch" }
+  ];
+
+  var SCENARIOS = [
+    { name:"A ride request", summary:"A tap becomes a trip, a driver and a fare — in that order.",
+      steps:[
+        { title:"The tap is one request with a key", lat:"+30 ms", nodes:["rider","frontdoor","apim","api"], edges:["rider-frontdoor","frontdoor-apim","frontdoor-api","apim-api"],
+          text:"The app sends the request with an idempotency key and the quote it was shown. Front Door terminates TLS at the nearest POP, routes by city, and the gateway validates the JWT and the per-rider quota.",
+          state:"no trip yet", risk:"A request without a key becomes two trips on a retried tap" },
+        { title:"The trip is durable before the offer", lat:"+12 ms", nodes:["api","trip","cosmos"], edges:["api-trip","trip-cosmos"],
+          text:"The trip actor writes state requested with a quorum in-region, and only then does the API return 201. If the offer went first, a crash could leave a car driving to a rider the system does not know.",
+          state:"requested, v1", risk:"An offer before a durable trip is a ghost ride" },
+        { title:"Dispatch runs in the cell", lat:"+16 ms", nodes:["trip","dispatch","redis","route"], edges:["trip-dispatch","dispatch-redis","dispatch-route"],
+          text:"The shard ring-searches its cell index for idle cars, runs one ETA search from the pickup, routes the top five and builds a cost matrix. Two seconds of demand is assigned as one batch.",
+          state:"searching", risk:"Routing every candidate instead of the top five is 50× the work for the same car" },
+        { title:"The driver takes the lease", lat:"+9 s (a human)", nodes:["dispatch","push","driver","redis"], edges:["dispatch-push","push-driver","dispatch-redis"],
+          text:"The offer goes out with a 12 s TTL. On accept, the shard compares and sets the driver state with a fencing token: a second accept, from any shard, sees a moved version and is told taken.",
+          state:"accepted, lease 7f2a", risk:"Two dispatch shards winning one driver is two riders, one car" },
+        { title:"The rider sees one driver", lat:"+20 ms", nodes:["trip","api","frontdoor","rider"], edges:["api-trip","frontdoor-api","rider-frontdoor"],
+          text:"The trip actor moves to accepted and the rider's socket gets the driver, the car and the ETA. Both apps now follow the same events at 1 Hz, each with a sequence number; a gap is a resync.",
+          state:"accepted → arrived", risk:"Out-of-order events show a car arriving before it was assigned" },
+        { title:"The money moves once", lat:"+1.2 s", nodes:["trip","pay","sql","psp"], edges:["trip-pay","pay-sql","pay-psp"],
+          text:"On completion the fare is computed from the trip's own route and rule-set version. The ledger row is written first, then the capture with a key of trip id and version: a retry is the same charge.",
+          state:"settled", risk:"A capture without a key is a double charge and a refund" }
+      ]},
+
+    { name:"The position firehose", summary:"Two million writes a second that must never reach a disk.",
+      steps:[
+        { title:"Every driver reports every four seconds", lat:"2M writes/s", nodes:["driver","frontdoor","ing"], edges:["driver-frontdoor","frontdoor-ing"],
+          text:"8M online drivers at one sample every four seconds is 2M writes a second. The app batches on radio wake; the path is HTTPS and order-free, because only the latest position matters.",
+          state:"—", risk:"A position queue replayed in order is a very expensive way to learn where a car is" },
+        { title:"Validation is a product feature", lat:"+40 ms p99", nodes:["ing"], edges:[],
+          text:"Ingest rejects a speed above 200 km/h, flags an accuracy beyond 100 m, and reviews a 2 km jump in four seconds. A spoofed position is a car that teleports and an ETA that lies.",
+          state:"validated", risk:"Indexing a bad position poisons every dispatch in that cell" },
+        { title:"The cache is the state; the stream is the record", lat:"25k batch writes/s", nodes:["ing","redis","eh"], edges:["ing-redis","ing-eh"],
+          text:"The 100 ms buffer replaces the latest position per driver and updates cell membership. Dispatch reads that memory; the stream is sampled and written for analytics and for a shard rebuild.",
+          state:"cell 500 m", risk:"Dispatch consuming the stream makes the ride path depend on analytics" },
+        { title:"A restart is a replay", lat:"< 5 min", nodes:["eh","redis","dispatch"], edges:["ing-eh","dispatch-redis"],
+          text:"A shard that loses its memory replays five minutes of its city partition into the cache, then takes its cells. Drivers re-register on their next position, at most four seconds away.",
+          state:"rebuilt", risk:"A rebuild with no bound is a shard that never comes back" }
+      ]},
+
+    { name:"A concert ends", summary:"18,000 people, 300 cars, and a price that has to clear.",
+      steps:[
+        { title:"Demand is not the problem; supply per cell is", lat:"minutes", nodes:["ops","adx"], edges:["adx-ops"],
+          text:"6,300 requests in twelve minutes in one district is 8.75 a second — a rounding error globally and 7× the local supply. The platform does not fall over; it becomes slow and expensive, honestly.",
+          state:"demand:supply 4.7:1", risk:"Scaling the API does nothing at all for this incident" },
+        { title:"The multiplier is a market, not a knob", lat:"per minute", nodes:["dispatch","redis"], edges:["dispatch-redis"],
+          text:"Pricing solves demand at a price against supply at a price. Above the cap it clamps and says so; hysteresis stops a cell flickering and smoothing stops two neighbours being a cliff.",
+          state:"2.2×", risk:"A multiplier with no hold flickers while the rider reads it" },
+        { title:"The forecast moves supply before the demand", lat:"15-minute horizon", nodes:["ops","dispatch","push"], edges:["ops-dispatch","dispatch-push"],
+          text:"A fixture list is public. The forecast knows the district at 21:45, so incentives pay drivers to move there at 21:15 and the dispatcher prefers assignments that end inside it.",
+          state:"pre-positioned", risk:"A platform that reacts to a concert ending is already too late" },
+        { title:"What the rider is told is the design", lat:"—", nodes:["rider","frontdoor","api"], edges:["rider-frontdoor","frontdoor-api"],
+          text:"When the escalation ladder runs out, the answer is a scheduled pickup, another product, or an honest no cars nearby with a retry time — never a spinner that never resolves.",
+          state:"no_driver", risk:"A spinner that never resolves is the bug; an honest no is the feature" }
+      ]},
+
+    { name:"A dispatch shard dies", summary:"Wedged between a lease and a trip: who owns the car?",
+      steps:[
+        { title:"The rounds stop", lat:"15 s detection", nodes:["dispatch","redis"], edges:["dispatch-redis"],
+          text:"A dispatch shard stops emitting rounds. Its lease on the cells expires, which is the only signal the platform needs: the warm standby now knows it may take over.",
+          state:"lease expired", risk:"Two leaders with valid leases is two dispatchers for one driver" },
+        { title:"The standby takes the cells and replays", lat:"30 s RTO", nodes:["dispatch","eh","redis"], edges:["ing-eh","dispatch-redis"],
+          text:"The standby rebuilds the cell index from the last minutes of the stream, then re-issues offers for open trips. Offer ids make a replayed offer a duplicate, not a second ride.",
+          state:"cells moved", risk:"A replay without offer ids sends every offer twice" },
+        { title:"Travelling trips are unaffected", lat:"0", nodes:["trip","cosmos","driver"], edges:["trip-cosmos","push-driver"],
+          text:"A trip in progress does not need the dispatcher. It needs the trip actor, the driver app and the log — all of which are somewhere else, and all of which are still up.",
+          state:"in_progress", risk:"A ride that depends on dispatch after it starts is a ride that stops in traffic" },
+        { title:"The reconciler closes the loop", lat:"≤ 30 s", nodes:["trip","pay","cosmos"], edges:["trip-cosmos","trip-pay"],
+          text:"The reconciler finds a searching trip with no lease, or a lease with no trip, and repairs it: finish the transition or release the lease, then re-dispatch. Idempotent, repeated, not a transaction.",
+          state:"repaired", risk:"No reconciler means every partial failure becomes a manual page" }
+      ]},
+
+    { name:"A region fails", summary:"The city moves; the trip in progress does not move at all.",
+      steps:[
+        { title:"Health probes fail and the router answers", lat:"60 s", nodes:["frontdoor","api","apim"], edges:["frontdoor-api","frontdoor-apim"],
+          text:"Front Door sees the region unhealthy for 60 s and sends its cities to the paired region. The city-to-region map is read-only configuration, versioned in Git: it has no dependency to fail.",
+          state:"routing changed", risk:"A writable global router is one write away from a global outage" },
+        { title:"Trips and ledger fail over with their RPO", lat:"30–60 s", nodes:["cosmos","sql","trip"], edges:["trip-cosmos","pay-sql"],
+          text:"Cosmos DB promotes its replica with RPO 0 inside the region quorum; the SQL failover group moves money in about a minute. The cross-region RPO is five minutes of events, and it is measured.",
+          state:"promoted", risk:"A failover that has never been drilled is not an RTO" },
+        { title:"Dispatch is rebuilt, not restored", lat:"15 min RTO", nodes:["dispatch","ing","redis"], edges:["ing-redis","dispatch-redis"],
+          text:"The new region has no live state. It rebuilds the cell index from the stream, drivers re-register within four seconds, and matching restarts. New matching costs fifteen minutes of a city.",
+          state:"rebuilt", risk:"Restoring an in-memory index from a backup is the wrong recovery" },
+        { title:"A trip in progress keeps driving", lat:"—", nodes:["driver","rider","trip"], edges:["push-driver","rider-frontdoor"],
+          text:"The driver's app holds the trip, the rider's app holds the last state, and the fare is computed when the trip ends wherever it ends. A platform failover is not a reason to stop a car.",
+          state:"completed", risk:"A trip that fails over is a passenger in a stopped car" }
+      ]}
+  ];
+
+  var BUDGET = [
+    { label:"POP", ms:22 }, { label:"auth", ms:8 }, { label:"trip", ms:12 },
+    { label:"search", ms:2 }, { label:"ETA", ms:12 }, { label:"offer", ms:5 }
+  ];
+
+  var state = { scenario:0, step:0, playing:false, timer:null, selected:null };
+  var svgNS = "http://www.w3.org/2000/svg";
+
+  function el(name, attrs){
+    var node = document.createElementNS(svgNS, name);
+    for (var key in attrs) if (Object.prototype.hasOwnProperty.call(attrs, key)) node.setAttribute(key, attrs[key]);
+    return node;
+  }
+
+  function centre(id){
+    for (var i=0;i<NODES.length;i++){
+      var n = NODES[i];
+      if (n.id === id) return { x:n.x + n.w/2, y:n.y + n.h/2 };
+    }
+    return { x:0, y:0 };
+  }
+
+  function edgeId(e){ return e.a + "-" + e.b; }
+
+  function drawMap(){
+    var edges = document.getElementById("edges");
+    var nodes = document.getElementById("nodes");
+    edges.innerHTML = "";
+    nodes.innerHTML = "";
+
+    EDGES.forEach(function(edge){
+      var a = centre(edge.a), b = centre(edge.b);
+      var line = el("line", { x1:a.x, y1:a.y, x2:b.x, y2:b.y, class:"edge " + edge.kind, "data-edge":edgeId(edge) });
+      edges.appendChild(line);
+      if (edge.label){
+        var text = el("text", { x:(a.x+b.x)/2, y:(a.y+b.y)/2 - 6, class:"edgeLabel", "data-label":edgeId(edge) });
+        text.textContent = edge.label;
+        edges.appendChild(text);
+      }
+    });
+
+    NODES.forEach(function(node){
+      var group = el("g", { class:"node k-" + node.kind, "data-node":node.id });
+      group.appendChild(el("rect", { x:node.x, y:node.y, width:node.w, height:node.h, rx:12 }));
+      var title = el("text", { x:node.x + node.w/2, y:node.y + node.h/2 - 4 });
+      title.textContent = node.title[0];
+      group.appendChild(title);
+      node.sub.forEach(function(line, index){
+        var sub = el("text", { x:node.x + node.w/2, y:node.y + node.h/2 + 16 + index*14, class:"sub" });
+        sub.textContent = line;
+        group.appendChild(sub);
+      });
+      group.addEventListener("click", function(){ showResource(node.id); });
+      nodes.appendChild(group);
+    });
+  }
+
+  function showResource(id){
+    state.selected = id;
+    var info = INFO[id];
+    var card = document.getElementById("resourceCard");
+    if (!info){ return; }
+    var role = info.role.map(function(line){ return "<li>" + line + "</li>"; }).join("");
+    card.innerHTML =
+      "<h3>" + info.service + "</h3>" +
+      "<p class='muted'>" + info.tier + "</p>" +
+      "<ul style='margin:0 0 10px; padding-left:16px; font-size:12px; color:#c8d5f0; line-height:1.7'>" + role + "</ul>" +
+      "<div class='row'><span>Scale</span></div><p class='muted' style='margin:0 0 8px'>" + info.scale + "</p>" +
+      "<div class='row'><span>Failure</span></div><p class='muted' style='margin:0 0 8px'>" + info.fail + "</p>" +
+      "<div class='row'><span>Design</span><b>" + info.doc + "</b></div>";
+  }
+
+  function renderScenarioList(){
+    var list = document.getElementById("scenList");
+    list.innerHTML = "";
+    SCENARIOS.forEach(function(scenario, index){
+      var button = document.createElement("button");
+      button.className = "scen" + (index === state.scenario ? " active" : "");
+      button.innerHTML = "<b>" + (index+1) + ". " + scenario.name + "</b><i>" + scenario.summary + "</i>";
+      button.addEventListener("click", function(){ state.scenario = index; state.step = 0; render(); });
+      list.appendChild(button);
+    });
+  }
+
+  function renderStep(){
+    var scenario = SCENARIOS[state.scenario];
+    var step = scenario.steps[state.step];
+    document.getElementById("scEyebrow").textContent = "Scenario " + (state.scenario+1) + " of " + SCENARIOS.length;
+    document.getElementById("scTitle").textContent = scenario.name;
+    document.getElementById("scSummary").textContent = scenario.summary;
+    document.getElementById("stepIndex").textContent = "step " + (state.step+1) + " / " + scenario.steps.length;
+    document.getElementById("stepLat").textContent = step.lat;
+    document.getElementById("stepTitle").textContent = step.title;
+    document.getElementById("stepText").textContent = step.text;
+    document.getElementById("counter").textContent = (state.step+1) + " / " + scenario.steps.length;
+
+    var chips = document.getElementById("chips");
+    chips.innerHTML = "";
+    [["state", step.state], ["risk", step.risk]].forEach(function(pair){
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      chip.innerHTML = pair[0] + " <b>" + pair[1] + "</b>";
+      chips.appendChild(chip);
+    });
+
+    var kv = document.getElementById("kv");
+    var activeNodes = step.nodes;
+    kv.innerHTML = activeNodes.map(function(id){
+      var node = NODES.filter(function(item){ return item.id === id; })[0];
+      return "<dt>resource</dt><dd>" + (node ? node.title[0] : id) + "</dd>";
+    }).join("");
+
+    var activeEdges = step.edges;
+    document.querySelectorAll(".edge").forEach(function(line){
+      line.classList.toggle("on", activeEdges.indexOf(line.getAttribute("data-edge")) >= 0);
+    });
+    document.querySelectorAll(".edgeLabel").forEach(function(label){
+      label.classList.toggle("on", activeEdges.indexOf(label.getAttribute("data-label")) >= 0);
+    });
+    document.querySelectorAll(".node").forEach(function(group){
+      var id = group.getAttribute("data-node");
+      group.classList.toggle("on", activeNodes.indexOf(id) >= 0);
+      group.classList.toggle("dim", activeNodes.indexOf(id) < 0);
+    });
+  }
+
+  function renderBudget(){
+    var budget = document.getElementById("budget");
+    var total = BUDGET.reduce(function(sum, item){ return sum + item.ms; }, 0);
+    budget.innerHTML = BUDGET.map(function(item){
+      var width = Math.round((item.ms / total) * 100);
+      return "<div class='bar'><span>" + item.ms + "</span>" +
+        "<span class='track'><span class='fill' style='width:" + width + "%'></span></span>" +
+        "<span class='v'>" + item.label + "</span></div>";
+    }).join("") + "<p class='muted' style='margin:8px 0 0'>Tap to the first offer: " + total + " ms, inside the 300 ms p99 budget.</p>";
+  }
+
+  function fmt(value){
+    return Math.round(value).toLocaleString("en-US");
+  }
+
+  function renderCapacity(){
+    var rps = Number(document.getElementById("rps").value);
+    document.getElementById("rpsOut").textContent = fmt(rps);
+    var drivers = 8000000;
+    var locations = drivers / 4 + rps * 0.2;
+    var candidates = rps * 50;
+    var etas = rps * 5;
+    var shards = Math.ceil(rps / 100);
+    var trips = rps;
+    var pus = Math.ceil((locations * 120 / 1000000) / 1);
+    var cost = 260000 + 1400000 * (drivers / 8000000) + 90000 * (shards / 40) + 500000 * (rps / 3000) + 700000 * (rps / 3000);
+    document.getElementById("locOut").textContent = fmt(locations) + "/s";
+    document.getElementById("candOut").textContent = fmt(candidates) + "/s";
+    document.getElementById("etaOut").textContent = fmt(etas) + "/s";
+    document.getElementById("shardOut").textContent = fmt(shards);
+    document.getElementById("tripOut").textContent = fmt(trips) + "/s";
+    document.getElementById("puOut").textContent = fmt(pus);
+    document.getElementById("costOut").textContent = "$" + fmt(cost) + "/mo";
+  }
+
+  function render(){
+    renderScenarioList();
+    renderStep();
+  }
+
+  document.getElementById("next").addEventListener("click", function(){
+    var steps = SCENARIOS[state.scenario].steps.length;
+    state.step = (state.step + 1) % steps;
+    renderStep();
+  });
+  document.getElementById("prev").addEventListener("click", function(){
+    var steps = SCENARIOS[state.scenario].steps.length;
+    state.step = (state.step - 1 + steps) % steps;
+    renderStep();
+  });
+  document.getElementById("restart").addEventListener("click", function(){
+    state.scenario = 0; state.step = 0; render();
+  });
+  document.getElementById("play").addEventListener("click", function(){
+    state.playing = !state.playing;
+    document.getElementById("play").textContent = state.playing ? "Pause" : "Play";
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    if (state.playing){
+      state.timer = setInterval(function(){
+        var steps = SCENARIOS[state.scenario].steps.length;
+        if (state.step + 1 >= steps){
+          state.step = 0;
+          state.scenario = (state.scenario + 1) % SCENARIOS.length;
+        } else {
+          state.step += 1;
+        }
+        render();
+      }, 2600);
+    }
+  });
+  document.getElementById("rps").addEventListener("input", renderCapacity);
+  document.addEventListener("keydown", function(event){
+    if (event.key === "ArrowRight") document.getElementById("next").click();
+    if (event.key === "ArrowLeft") document.getElementById("prev").click();
+  });
+
+  drawMap();
+  renderBudget();
+  renderCapacity();
+  render();
+})();
+</script>
+</body>
+</html>

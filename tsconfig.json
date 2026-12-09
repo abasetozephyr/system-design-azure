@@ -16,6 +16,7 @@
   "include": [
     "rate-limiter/simulator/src",
     "matching-engine/lab/src",
+    "ride-hailing/lab/src",
     "distributed-counter-lab/src",
     "vite.config.ts"
   ]
