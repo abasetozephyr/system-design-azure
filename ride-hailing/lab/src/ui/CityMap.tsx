@@ -188,6 +188,9 @@ export function MapLegend() {
       <span>
         <i style={{ background: '#4ade80' }} /> dropoff
       </span>
+      <span>
+        <i style={{ background: 'rgba(245, 181, 68, 0.55)' }} /> cell in shortage
+      </span>
     </div>
   );
 }

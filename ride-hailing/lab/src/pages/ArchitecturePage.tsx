@@ -116,12 +116,15 @@ export function ArchitecturePage() {
                   aria-label={`${node.title}: ${node.sub}`}
                 >
                   <rect x={node.x} y={node.y} width={node.w} height={node.h} rx={12} />
-                  <text x={node.x + node.w / 2} y={node.y + node.h / 2 - 6}>
+                  <title>{`${node.title} — ${node.sub}`}</title>
+                  <text x={node.x + node.w / 2} y={node.y + node.h / 2 - 4}>
                     {node.title}
                   </text>
-                  <text x={node.x + node.w / 2} y={node.y + node.h / 2 + 16} className="sub">
-                    {node.sub}
-                  </text>
+                  {active || picked === node.id ? (
+                    <text x={node.x + node.w / 2} y={node.y + node.h / 2 + 20} className="sub">
+                      {node.sub}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}

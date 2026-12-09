@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CitySim } from '../engine/sim';
 import type { TripState } from '../engine/trip';
 import { CityMap, MapLegend } from '../ui/CityMap';
@@ -63,6 +63,27 @@ export function RidePage() {
 
   const { sim, requestId } = city;
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const cursor = useRef(0);
+
+  /**
+   * Append only the events the simulation has produced since the last call: the
+   * log is the trip's history, not the page's re-render count.
+   */
+  const drain = useCallback(() => {
+    const events = sim.events;
+    if (events.length < cursor.current) cursor.current = 0; // the buffer wrapped
+    const fresh = events.slice(cursor.current);
+    cursor.current = events.length;
+    if (fresh.length === 0) return;
+    setLog((previous) => {
+      const lines = [
+        ...fresh.map((event) => event.text).reverse(),
+        ...previous.filter((line) => !line.startsWith('The city is seeded')),
+      ];
+      const unique = lines.filter((line, index) => lines.indexOf(line) === index);
+      return unique.slice(0, 12);
+    });
+  }, [sim]);
 
   const request = sim.open.find((item) => item.id === requestId);
   const live = sim.live.find((run) => run.trip.id === tripId) ?? sim.live[0];
@@ -77,11 +98,10 @@ export function RidePage() {
   const step = useCallback(
     (seconds: number) => {
       for (let i = 0; i < seconds; i += 1) sim.tick(1);
-      const last = sim.events[sim.events.length - 1];
-      if (last) setLog((previous) => [last.text, ...previous].slice(0, 10));
+      drain();
       refresh();
     },
-    [sim, refresh],
+    [sim, drain, refresh],
   );
 
   const dispatchOnce = useCallback(() => {
@@ -94,6 +114,7 @@ export function RidePage() {
     } else {
       const first = sim.live[sim.live.length - 1];
       if (first) setTripId(first.trip.id);
+      drain();
       setLog((previous) => [
         `Dispatch round: ${result.assignments.length} assigned, ${result.offersSent} offers, ` +
           `${result.pairCosts} pair costs, ${result.solveMs.toFixed(2)} ms to solve.`,
@@ -101,7 +122,7 @@ export function RidePage() {
       ]);
     }
     refresh();
-  }, [sim, refresh]);
+  }, [sim, drain, refresh]);
 
   useEffect(() => {
     if (!auto) return;
@@ -142,6 +163,7 @@ export function RidePage() {
             onClick={() => {
               setAuto(false);
               setTripId(null);
+              cursor.current = 0;
               setSeed((value) => value + 1);
               setLog(['A new city. One rider at the kerb and no dispatch yet.']);
             }}

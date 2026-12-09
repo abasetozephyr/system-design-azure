@@ -21,6 +21,7 @@ export default defineConfig({
         rateLimiterFlow: 'rate-limiter/azure-rate-limiter-flow.html',
         inventoryFlow: 'flash-sale-inventory/azure-inventory-flow.html',
         leaderboardFlow: 'realtime-gaming-leaderboard/azure-request-flow.html',
+        rideFlow: 'ride-hailing/azure-ride-flow.html',
       },
     },
   },

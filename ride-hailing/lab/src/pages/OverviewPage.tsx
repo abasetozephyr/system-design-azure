@@ -1,4 +1,4 @@
-import { fmtCompact, fmtInt, fmtSec } from '../ui/format';
+import { fmtCompact, fmtInt } from '../ui/format';
 
 const NUMBERS = [
   { label: 'Trips per day', value: '25M', note: '289/s mean, 3,000/s design peak' },
@@ -123,9 +123,9 @@ export function OverviewPage() {
           <h3>What is hard, and what is merely large</h3>
           <p>
             The hard part is the decision: one driver, one trip, a lease that
-            cannot be taken twice, inside a {fmtSec(0.18)} budget, while the city
-            around it changes. It is hard because the answer is a market, and a
-            market has a price, a forecast and a human who can say no.
+            cannot be taken twice, inside a 180 ms budget, while the city around
+            it changes. It is hard because the answer is a market, and a market
+            has a price, a forecast and a human who can say no.
           </p>
           <p>
             The large part is the record: {fmtInt(1_000_000_000)} trip events a
@@ -155,7 +155,7 @@ export function OverviewPage() {
           </li>
           <li>
             <strong>Architecture</strong> — the whole platform, clickable, with
-            seven scenarios from a ride to a regional failover.
+            five scenarios from a ride to a regional failover.
           </li>
           <li>
             <strong>Scale</strong> — the capacity arithmetic with sliders: fleet,

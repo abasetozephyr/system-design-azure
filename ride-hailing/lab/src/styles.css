@@ -997,17 +997,19 @@ td.why {
 
 .arch-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
 
 .arch-panel {
   padding: 10px;
+  overflow-x: auto;
 }
 
 .arch-map {
   width: 100%;
+  min-width: 720px;
   height: auto;
   aspect-ratio: 1740 / 900;
   display: block;
@@ -1073,12 +1075,12 @@ td.why {
 .arch-node text {
   text-anchor: middle;
   fill: var(--text);
-  font: 600 12.5px var(--sans);
+  font: 600 22px var(--sans);
 }
 
 .arch-node text.sub {
-  fill: #8ea2c0;
-  font: 9.5px var(--mono);
+  fill: #9fb2cd;
+  font: 500 15px var(--mono);
 }
 
 .arch-node.dim {

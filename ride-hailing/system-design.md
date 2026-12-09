@@ -11,6 +11,8 @@ truth for capacity; §16 is the source of truth for what breaks.
 
 The companions:
 
+- `internals.md` — the code-level companion: record layouts, indexes, the
+  algorithms with complexity, the schemas, the Redis key space and the hot path.
 - `azure-deployment-design.md` — the same design as a deployment, reviewed
   against the five Well-Architected pillars.
 - `azure-ride-flow.html` — the interactive request flow, resource by resource.

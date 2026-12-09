@@ -8,6 +8,7 @@ engine in the design is the engine you can drive.
 | File | What it is |
 | --- | --- |
 | [`system-design.md`](system-design.md) | The written design: the request path second by second, requirements, estimation, the domain model, location ingest, the four spatial indexes, four dispatch strategies, ETA, surge as a market, the trip state machine, leases and concurrency, the data model, realtime delivery, the failure catalogue, scaling and geo-pods, security, SLOs, cost, the Azure mapping, the interview playbook, the decisions log, the contracts and worked examples. |
+| [`internals.md`](internals.md) | The code-level companion: the module map, every record layout with its byte budget, the indexes and what one query costs, the algorithms with pseudocode and complexity, the database schemas, the Redis key space with its TTLs and atomic operations, the stream and lake layout, the hot path function by function, the reconciler, and where each idea lives in the lab's code. |
 | [`azure-deployment-design.md`](azure-deployment-design.md) | The same design as a deployment, reviewed against the five Well-Architected pillars: reliability targets and mechanisms, Zero Trust, cost and unit economics, operational excellence and runbooks, performance budgets, the four critical flows, failure mode analysis with RTO and RPO, self-preservation, redundancy and DR, the geo-pod topology, the two release trains, the per-component specification, the Bicep module tree, quotas, the checklist and the scorecard. |
 | [`azure-ride-flow.html`](azure-ride-flow.html) | The interactive request flow: a ride resource by resource, six scenarios, and a capacity what-if. |
 | [`lab/`](lab) | The runnable lab: Vite + React + TypeScript. An overview and six labs, and a simulation in `lab/src/engine` that the pages call rather than illustrate. |
@@ -67,7 +68,9 @@ database constraints.
    changes.
 2. **Ride lab** — run one ride end to end while reading §6 and §12.
 3. `system-design.md` §7–§11 — location, the indexes, dispatch, ETA and surge.
-   Try the **Dispatch** and **Geo index** chapters next to §8–§9.
+   Try the **Dispatch** and **Geo index** chapters next to §8–§9, and keep
+   [`internals.md`](internals.md) open for the record layouts, the algorithms
+   and the schemas behind them.
 4. **Architecture** and `system-design.md` §13–§19 — the lease, the data model,
    realtime delivery, failure, scaling and operations.
 5. **Scale** and `system-design.md` §17, §20 — the arithmetic, with the model's

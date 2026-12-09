@@ -17,6 +17,13 @@ interface Model {
   dispatchRoundsPerSec: number;
   etaCallsPerSec: number;
   streamMbps: number;
+  /** The monthly bill, split the way the deployment design's §4.1 splits it. */
+  compute: number;
+  state: number;
+  trips: number;
+  analytics: number;
+  edge: number;
+  routing: number;
   costMonthly: number;
 }
 
@@ -38,9 +45,12 @@ function model(
   const dispatchRounds = peakRequests / 2;
   const etaCalls = peakRequests * 5;
   const streamMbps = ((locationWrites * 120) / 1_000_000) * 8;
+  const stateMb = (driversOnline * 96) / 1_000_000;
 
   const compute = 1_400_000 * (driversOnline / 8_000_000) + 260_000;
-  const state = 90_000 * Math.max(1, shards / 40);
+  // Live state is about a gigabyte for the fleet; its bill follows the bytes
+  // and not the shard count, which is why 48,000 shards is still one fleet.
+  const state = Math.max(90_000, 300_000 * (stateMb / 1_000));
   const trips = 700_000 * (tripsPerDay / 25_000_000);
   const analytics = 1_100_000 * (tripsPerDay / 25_000_000);
   const edge = 500_000 * (peakRequests / 3_000);
@@ -55,12 +65,18 @@ function model(
     tripEventsPerSec: tripEvents * peakFactor,
     breadcrumbsPerSec: breadcrumbs * peakFactor,
     tripStorageGbPerDay: (tripsPerDay * 2_500) / 1_000_000_000,
-    stateMb: (driversOnline * 96) / 1_000_000,
+    stateMb,
     cells,
     shards,
     dispatchRoundsPerSec: dispatchRounds,
     etaCallsPerSec: etaCalls,
     streamMbps,
+    compute,
+    state,
+    trips,
+    analytics,
+    edge,
+    routing,
     costMonthly: compute + state + trips + analytics + edge + routing,
   };
 }
@@ -248,19 +264,19 @@ export function ScalePage() {
           <h3>Where the money goes</h3>
           <div className="bars">
             {[
-              { label: 'Compute', value: result.costMonthly * 0.28 },
-              { label: 'Analytics', value: result.costMonthly * 0.24 },
-              { label: 'Trip store', value: result.costMonthly * 0.16 },
-              { label: 'Routing', value: result.costMonthly * 0.12 },
-              { label: 'Edge', value: result.costMonthly * 0.11 },
-              { label: 'Live state', value: result.costMonthly * 0.09 },
+              { label: 'Compute', value: result.compute },
+              { label: 'Analytics', value: result.analytics },
+              { label: 'Trip store', value: result.trips },
+              { label: 'Routing', value: result.routing },
+              { label: 'Edge', value: result.edge },
+              { label: 'Live state', value: result.state },
             ].map((item) => (
               <div key={item.label} className="bar">
                 <span>{item.label}</span>
                 <span className="track">
                   <span
                     className="fill"
-                    style={{ width: `${(item.value / (result.costMonthly * 0.3)) * 100}%` }}
+                    style={{ width: `${(item.value / Math.max(1, result.compute)) * 100}%` }}
                   />
                 </span>
                 <b>${fmtCompact(item.value)}</b>

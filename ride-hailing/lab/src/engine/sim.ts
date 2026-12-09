@@ -475,30 +475,44 @@ export class CitySim {
     for (const cell of this.cells.values()) {
       cell.supply = 0;
       cell.demand = 0;
+      cell.etaP50 = 0;
     }
     for (const driver of this.drivers) {
       if (driver.status !== 'online') continue;
       const key = cellKey(driver.pos, size);
-      const cell = this.cells.get(key) ?? {
-        key,
-        centre: { x: (Number(key.split(':')[0]) + 0.5) * size, y: (Number(key.split(':')[1]) + 0.5) * size },
-        supply: 0,
-        demand: 0,
-        surge: 1,
-        etaP50: 0,
-      };
+      let cell = this.cells.get(key);
+      if (!cell) {
+        cell = {
+          key,
+          centre: {
+            x: (Number(key.split(':')[0]) + 0.5) * size,
+            y: (Number(key.split(':')[1]) + 0.5) * size,
+          },
+          supply: 0,
+          demand: 0,
+          surge: 1,
+          etaP50: 0,
+        };
+        this.cells.set(key, cell);
+      }
       cell.supply += 1;
-      this.cells.set(key, cell);
     }
     for (const request of this.open) {
-      const key = cellKey(request.pos, size);
-      const cell = this.cells.get(key);
+      const cell = this.cells.get(cellKey(request.pos, size));
       if (cell) cell.demand += 1;
     }
-    for (const cell of this.cells.values()) {
-      const ratio = cell.supply === 0 ? 3 : cell.demand / Math.max(1, cell.supply);
-      cell.surge = Math.max(1, Math.min(2.5, Math.round((1 + ratio * 0.5) * 10) / 10));
-      cell.etaP50 = cell.supply > 0 ? Math.round(90 + cell.demand * 12) : 0;
+
+    // A cell with no supply and no demand is forgotten: a driver who leaves a
+    // cell must not leave a permanent amber square behind, which would read as
+    // a city-wide surge that is not happening.
+    for (const [key, cell] of Array.from(this.cells.entries())) {
+      if (cell.supply === 0 && cell.demand === 0) {
+        this.cells.delete(key);
+        continue;
+      }
+      const ratio = cell.supply === 0 ? 4 : cell.demand / cell.supply;
+      cell.surge = Math.max(1, Math.min(2.5, Math.round((1 + ratio * 0.4) * 10) / 10));
+      cell.etaP50 = cell.supply > 0 ? Math.round(60 + cell.demand * 15) : 0;
     }
   }
 
