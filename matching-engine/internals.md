@@ -611,8 +611,7 @@ one has a fix:
 ### 11.1 No allocation per command
 
 ```java
-    private final Fill[] fills = new Fill[64];   // one per engine, reused
-    private int fillCount;
+    private int fillCount;                      // fills the last command produced
 
     /** The same logic, with no allocation on the match path. */
     public int submit(Order o, Fill[] out) {
