@@ -65,7 +65,7 @@ export default function App() {
           </span>
         </div>
         <div className="row-actions">
-          <a className="listen" href="./listen/">
+          <a className="listen" href="../listen/">
             Listen
           </a>
           <button className={running ? 'on' : ''} onClick={() => setRunning((r) => !r)}>

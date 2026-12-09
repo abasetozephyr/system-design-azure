@@ -13,7 +13,7 @@ const args = parseArgs(process.argv.slice(2));
 const segmentsDir = join(REPO_ROOT, args.segments ?? 'narration/.out');
 const publicDir = join(REPO_ROOT, args.out ?? 'public');
 const audioDir = join(publicDir, 'audio');
-const site = (args.site ?? 'https://system-design-azure-tkq3--preview.freemilk.app').replace(/\/+$/, '');
+const site = (args.site ?? 'https://abasetozephyr.github.io/system-design-azure').replace(/\/+$/, '');
 const voice = args.voice ?? 'onyx';
 const model = args.model ?? 'tts-1';
 
