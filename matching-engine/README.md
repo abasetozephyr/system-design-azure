@@ -26,7 +26,7 @@ can drive.
 ### Opening it
 
 On the phone: Run, or open
-`https://system-design-azure-tkq3--preview.freemilk.app/matching-engine/`.
+`https://abasetozephyr.github.io/system-design-azure/matching-engine/`.
 
 On a laptop, from the repository root:
 

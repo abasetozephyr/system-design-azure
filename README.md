@@ -1,6 +1,6 @@
 # system-design-azure
 
-System design walkthroughs with interactive diagrams for the Azure services that run them, and two runnable labs.
+System design walkthroughs with interactive diagrams for the Azure services that run them, and four runnable labs.
 
 ## Contents
 
@@ -13,23 +13,42 @@ System design walkthroughs with interactive diagrams for the Azure services that
 | [matching-engine](matching-engine) | A high-frequency stock exchange matching engine for 500M daily users, 1.5B orders a day and 222k commands a second: the order book and its data structures, price-time priority, FIFO and pro-rata, IOC, FOK, stops, icebergs and auctions, the single-writer sequencer, determinism and replay, hot-hot failover, market data fan-out, geo-redundancy and the Azure deployment — with a lab whose pages call the real engine. Open the [lab](matching-engine/README.md), or read the [design](matching-engine/system-design.md) and the [deployment design](matching-engine/azure-deployment-design.md). |
 | [ride-hailing](ride-hailing) | 25M trips a day for 8M drivers online: the request path second by second, the 2.5M-writes-a-second location firehose, grid/quadtree/hex indexes measured, batched dispatch with a Hungarian optimum, ETA, surge as a market, the trip state machine and its lease, the failure catalogue, cells and geo-pods, and the Azure deployment — with a live city simulation whose dispatch engine is real code. Open the [lab](ride-hailing/README.md), the [design](ride-hailing/system-design.md), the [deployment design](ride-hailing/azure-deployment-design.md), or the [interactive request flow](ride-hailing/azure-ride-flow.html). |
 
+## The published site
+
+GitHub Pages serves the whole repository as one static site. The root is a landing page, the labs sit under their own paths, and the interactive flow pages keep their folder names. The workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds `dist/` on every push to `main` and publishes it. GitHub Pages serves it at <https://abasetozephyr.github.io/system-design-azure/> once the workflow has run.
+
+| Page | Path |
+| --- | --- |
+| Landing page | `/` |
+| Distributed counter lab | `/distributed-counter-lab/` |
+| Rate limiter lab | `/rate-limiter/` |
+| Rate limiter request flow | `/rate-limiter/azure-rate-limiter-flow.html` |
+| Flash-sale inventory flow | `/flash-sale-inventory/azure-inventory-flow.html` |
+| Matching engine lab | `/matching-engine/` |
+| Ride-hailing lab | `/ride-hailing/` |
+| Ride-hailing request flow | `/ride-hailing/azure-ride-flow.html` |
+| Realtime leaderboard flow | `/realtime-gaming-leaderboard/azure-request-flow.html` |
+| Listen | `/listen/` |
+
+To publish a fork, push `main` and set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+
 ## Listen
 
 The design docs are also narrated: one episode per chapter, the prose as written, without their tables and code.
 
-- In the published site, [`/listen/`](https://system-design-azure-tkq3--preview.freemilk.app/listen/) plays them, with section seek points, speed, resume and a download for offline; `/feed.xml` is the same set as a podcast feed.
+- In the published site, [`/listen/`](https://abasetozephyr.github.io/system-design-azure/listen/) plays them, with section seek points, speed, resume and a download for offline; `/feed.xml` is the same set as a podcast feed.
 - The audio is generated once by the [`narration`](.github/workflows/narration.yml) workflow and committed under `public/audio/`; [`narration/README.md`](narration/README.md) has the pipeline, the cost and the glossary.
 
 ## The labs
 
-Each lab has its own dependencies: the rate limiter builds from the repository root, the counter lab from its own folder.
+The repository root builds the whole static site: the landing page, all four labs and the four interactive flow pages. The counter lab also keeps its own `package.json` and Vite config, so it still runs on its own.
 
 `rate-limiter/simulator` is a Vite + React + TypeScript app: the full request path (WAF → gateway → limiter → Redis → origin) with the real response headers at each hop, fault injection, live charts and six challenges checked against the running fleet.
 
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm run build    # static build in dist/, published from the repository root
+npm run build    # the whole static site in dist/, served by GitHub Pages
 ```
 
 `distributed-counter-lab` carries its own `package.json` and Vite config, so it runs on its own:

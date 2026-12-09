@@ -4,10 +4,411 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0a0f1e" />
-    <title>Rate limiter lab — the full request path</title>
+    <meta
+      name="description"
+      content="System design walkthroughs for Azure, with three runnable labs and three interactive request flows. Every page is a static build."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0f1e'/%3E%3Cpath d='M8 11h16M8 16h16M8 21h10' stroke='%235ac8fa' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <title>Azure system design labs</title>
+    <style>
+      :root {
+        --bg: #0a0f1e;
+        --bg2: #0e1529;
+        --panel: #111a31;
+        --panel2: #16203b;
+        --line: #28365c;
+        --text: #e9efff;
+        --muted: #8fa2cc;
+        --dim: #5c6d93;
+        --accent: #5ac8fa;
+        --teal: #22b8a6;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: radial-gradient(1200px 700px at 60% -10%, #14213f 0%, var(--bg) 60%);
+        color: var(--text);
+        font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: var(--accent); }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 0 22px; }
+
+      header.site {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: rgba(10, 15, 30, 0.84);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid var(--line);
+      }
+      header.site .wrap {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 56px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 600;
+        letter-spacing: 0.2px;
+        font-size: 14px;
+      }
+      .brand .mark {
+        display: grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border: 1px solid #2f4676;
+        border-radius: 8px;
+        background: var(--panel2);
+        color: var(--accent);
+        font-size: 14px;
+        line-height: 1;
+      }
+      nav.top-links { display: flex; gap: 18px; font-size: 13px; }
+      nav.top-links a { color: var(--muted); text-decoration: none; }
+      nav.top-links a:hover { color: var(--text); }
+
+      .hero { padding: 84px 0 52px; border-bottom: 1px solid rgba(40, 54, 92, 0.6); }
+      .eyebrow {
+        margin: 0 0 14px;
+        font-size: 11px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(34px, 5.4vw, 58px);
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        max-width: 20ch;
+      }
+      .lede { max-width: 64ch; margin: 20px 0 0; color: #b9c8e6; font-size: 16px; }
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 10px;
+        margin: 28px 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .facts li {
+        border: 1px solid var(--line);
+        background: rgba(17, 26, 49, 0.7);
+        border-radius: 999px;
+        padding: 5px 11px;
+      }
+      .facts b { color: var(--text); font-weight: 600; }
+      .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--line);
+        background: var(--panel2);
+        color: var(--text);
+        text-decoration: none;
+        border-radius: 10px;
+        padding: 8px 13px;
+        font-size: 12.5px;
+        line-height: 1.3;
+      }
+      .btn:hover { border-color: #41619e; background: #1b2745; }
+      .btn.primary { background: #1d3a63; border-color: #3f7fd0; color: #dcebff; }
+      .btn.primary:hover { background: #24487a; }
+      .btn.ghost { background: transparent; color: var(--muted); }
+      .btn.ghost:hover { color: var(--text); }
+
+      .section-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 16px;
+        margin: 56px 0 20px;
+        flex-wrap: wrap;
+      }
+      .section-head h2 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+      .section-head p { margin: 0; color: var(--dim); font-size: 13px; }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 22px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: linear-gradient(180deg, var(--panel) 0%, rgba(17, 26, 49, 0.65) 100%);
+      }
+      .card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .num { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+      .kind {
+        font-size: 10.5px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 3px 8px;
+        background: rgba(22, 32, 59, 0.8);
+        white-space: nowrap;
+      }
+      .card h3 { margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -0.01em; }
+      .card p { margin: 0; color: #b9c8e6; font-size: 13.5px; }
+      .card .stats { margin-top: auto; color: var(--dim); font-size: 11.5px; letter-spacing: 0.02em; }
+      .card .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+
+      .note {
+        margin: 40px 0 0;
+        padding: 18px 20px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(14, 21, 41, 0.6);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .note b { color: var(--text); font-weight: 600; }
+
+      footer.site {
+        margin-top: 56px;
+        border-top: 1px solid var(--line);
+        padding: 22px 0 42px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      footer.site .wrap {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px 20px;
+      }
+      footer.site a { color: var(--muted); text-decoration: none; }
+      footer.site a:hover { color: var(--text); }
+
+      @media (max-width: 760px) {
+        .hero { padding: 56px 0 36px; }
+        .grid { grid-template-columns: 1fr; }
+        nav.top-links { gap: 12px; }
+        .card { padding: 18px; }
+      }
+      @media (max-width: 480px) {
+        nav.top-links a:first-child { display: none; }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/rate-limiter/simulator/src/main.tsx"></script>
+    <header class="site">
+      <div class="wrap">
+        <a class="brand" href="./"><span class="mark">≡</span>Azure system design labs</a>
+        <nav class="top-links" aria-label="Site">
+          <a href="./listen/">Listen</a>
+          <a href="https://github.com/abasetozephyr/system-design-azure">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap">
+          <p class="eyebrow">System design · Azure</p>
+          <h1>Six Azure systems, designed down to the lab.</h1>
+          <p class="lede">
+            Read the design, then change the traffic and watch the system answer. Each lab and each
+            request flow below is its own page on this site, with no server behind it.
+          </p>
+          <ul class="facts">
+            <li><b>6</b> designs</li>
+            <li><b>4</b> runnable labs</li>
+            <li><b>4</b> interactive flows</li>
+            <li><b>0</b> servers or databases</li>
+          </ul>
+          <div class="links">
+            <a class="btn primary" href="./distributed-counter-lab/">Open a lab</a>
+            <a class="btn" href="https://github.com/abasetozephyr/system-design-azure">Read the repository</a>
+          </div>
+        </div>
+      </section>
+
+      <div class="wrap">
+        <div class="section-head">
+          <h2>The systems</h2>
+          <p>Every design has a written document on GitHub, and an interactive page here.</p>
+        </div>
+
+        <section class="grid" aria-label="Systems">
+          <article class="card">
+            <div class="card-top"><span class="num">01</span><span class="kind">Interactive flow</span></div>
+            <h3>Real-time gaming leaderboard</h3>
+            <p>
+              A 5M-player leaderboard end to end: Redis shards and hot keys, idempotent score
+              writes, fan-out, and the Azure services that carry them.
+            </p>
+            <p class="stats">5M players · Redis · Event Hubs</p>
+            <div class="actions">
+              <a class="btn primary" href="./realtime-gaming-leaderboard/azure-request-flow.html">Open the request flow</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/realtime-gaming-leaderboard/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">02</span><span class="kind">Lab</span></div>
+            <h3>Distributed counter</h3>
+            <p>
+              A 100k-user global request counter at four scale tiers, with an architecture map, a
+              CRDT merge lab and a sharding and contention lab.
+            </p>
+            <p class="stats">100k users · 50k RPS step-up · CRDT</p>
+            <div class="actions">
+              <a class="btn primary" href="./distributed-counter-lab/">Open the lab</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/distributed-counter-lab/README.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the notes</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">03</span><span class="kind">Lab + flow</span></div>
+            <h3>Rate limiter</h3>
+            <p>
+              40,000 decisions a second through WAF, gateway, limiter, Redis and origin, with the
+              real response headers at each hop, fault injection and six challenges.
+            </p>
+            <p class="stats">40k decisions/s · 5 algorithms · leases</p>
+            <div class="actions">
+              <a class="btn primary" href="./rate-limiter/">Open the lab</a>
+              <a class="btn" href="./rate-limiter/azure-rate-limiter-flow.html">Open the flow</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/rate-limiter/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">04</span><span class="kind">Interactive flow</span></div>
+            <h3>Flash-sale inventory</h3>
+            <p>
+              400,000 units and 1.2M buyers in the first minute: a waiting room that is a clock,
+              one Redis key per SKU, and a ledger that outlives it.
+            </p>
+            <p class="stats">400k units · 1.2M buyers · 6.25 s sell-out</p>
+            <div class="actions">
+              <a class="btn primary" href="./flash-sale-inventory/azure-inventory-flow.html">Open the request flow</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/flash-sale-inventory/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">05</span><span class="kind">Lab</span></div>
+            <h3>Matching engine</h3>
+            <p>
+              An exchange for 1.5B orders a day: price-time priority, a single-writer sequencer,
+              deterministic replay, hot-hot failover and the Azure deployment.
+            </p>
+            <p class="stats">1.5B orders/day · 222k commands/s · 12 µs p99</p>
+            <div class="actions">
+              <a class="btn primary" href="./matching-engine/">Open the lab</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/matching-engine/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">06</span><span class="kind">Lab + flow</span></div>
+            <h3>Ride-hailing</h3>
+            <p>
+              25M trips a day for 8M drivers online: the location firehose, measured grid and hex
+              indexes, batched dispatch, ETA, surge as a market and a live city lab.
+            </p>
+            <p class="stats">25M trips/day · 2.5M writes/s · 8M drivers</p>
+            <div class="actions">
+              <a class="btn primary" href="./ride-hailing/">Open the lab</a>
+              <a class="btn" href="./ride-hailing/azure-ride-flow.html">Open the flow</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/ride-hailing/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">07</span><span class="kind">Audio</span></div>
+            <h3>Listen to the docs</h3>
+            <p>
+              The design documents read aloud, one episode per chapter. Section marks, speed,
+              resume and a download for offline. The same set is a podcast feed.
+            </p>
+            <p class="stats">One episode per chapter · podcast feed</p>
+            <div class="actions">
+              <a class="btn primary" href="./listen/">Open the player</a>
+              <a class="btn ghost" href="./feed.xml">Podcast feed</a>
+            </div>
+          </article>
+        </section>
+
+        <p class="note">
+          <b>Static by design.</b> Every lab and flow is a prebuilt static page. GitHub Pages serves
+          the files; no API, database or server process is needed. A lab starts as soon as its page
+          loads.
+        </p>
+      </div>
+    </main>
+
+    <footer class="site">
+      <div class="wrap">
+        <span>System design walkthroughs with interactive Azure diagrams.</span>
+        <span>
+          <a href="https://github.com/abasetozephyr/system-design-azure">Source</a>
+          ·
+          <a href="https://github.com/abasetozephyr/system-design-azure/actions/workflows/pages.yml">Deploy log</a>
+        </span>
+      </div>
+    </footer>
   </body>
 </html>
