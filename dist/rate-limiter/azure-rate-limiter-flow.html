@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure request flow — distributed rate limiter</title>
+<style>
+  :root{
+    --bg:#0a0f1e; --bg2:#0e1529; --panel:#111a31; --panel2:#16203b;
+    --line:#28365c; --text:#e9efff; --muted:#8fa2cc; --dim:#5c6d93;
+    --accent:#5ac8fa; --danger:#ff7a7a;
+    --k-client:#8f9bea; --k-edge:#4c8dff; --k-gw:#8b7bf0; --k-compute:#22b8a6;
+    --k-data:#f0a13a; --k-async:#b46bf0; --k-id:#3ec8e0; --k-ops:#7f8ba8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 700px at 60% -10%, #14213f 0%, var(--bg) 60%);
+    color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:rgba(10,15,30,.85); backdrop-filter:blur(8px);
+  }
+  .brand{display:flex; align-items:baseline; gap:10px}
+  .brand strong{font-size:15px; letter-spacing:.2px}
+  .brand span{color:var(--muted); font-size:12px}
+  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  button{
+    font:inherit; font-size:12.5px; color:var(--text); background:var(--panel2);
+    border:1px solid var(--line); border-radius:9px; padding:6px 11px; cursor:pointer;
+  }
+  button:hover{border-color:#41619e; background:#1b2745}
+  .counter{color:var(--muted); font-size:12px; min-width:56px; text-align:center}
+  .app{flex:1; min-height:0; display:grid; grid-template-columns:240px minmax(0,1fr) 380px}
+  aside{overflow:auto; background:var(--bg2)}
+  #scenarios{border-right:1px solid var(--line); padding:14px 12px}
+  #panel{border-left:1px solid var(--line); padding:14px 14px 28px}
+  .eyebrow{font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:4px}
+  h2{font-size:13px; margin:0 0 6px}
+  h3{font-size:12.5px; margin:0 0 8px}
+  .muted{color:var(--muted); font-size:12px; margin:0 0 10px}
+  .scen{
+    display:block; width:100%; text-align:left; margin-bottom:6px; padding:8px 10px;
+    background:transparent; border:1px solid transparent; border-radius:9px; cursor:pointer; color:var(--text);
+  }
+  .scen:hover{background:var(--panel)}
+  .scen.active{background:var(--panel2); border-color:#3f7fd0}
+  .scen b{display:block; font-size:12.5px; font-weight:600}
+  .scen i{display:block; font-size:11px; color:var(--muted); font-style:normal; margin-top:2px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px}
+  .stephead{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); margin:2px 0 6px}
+  .stephead b{color:var(--accent); font-size:12px; font-weight:600}
+  #stepTitle{font-size:14px; margin:0 0 6px}
+  #stepText{font-size:12.5px; color:#c8d5f0; margin:0 0 10px}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+  .chip{font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--muted)}
+  .chip b{color:var(--text); font-weight:600}
+  .kv{display:grid; grid-template-columns:74px 1fr; gap:4px 10px; font-size:12px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0; color:#cdd9f2}
+  .bar{display:grid; grid-template-columns:16px 1fr 58px; gap:8px; align-items:center; font-size:11px; margin-bottom:4px; color:var(--muted)}
+  .bar .track{height:8px; background:#0b1226; border-radius:6px; overflow:hidden; border:1px solid #1b2848}
+  .bar .fill{display:block; height:100%; background:linear-gradient(90deg,#2f6fbb,#5ac8fa)}
+  .bar.cur .fill{background:linear-gradient(90deg,#9a5a2a,#f0a13a)}
+  .bar .v{text-align:right; color:#b9c8e6}
+  .canvaswrap{position:relative; min-width:0; min-height:0; overflow:hidden}
+  svg{width:100%; height:100%; display:block; touch-action:none; cursor:grab}
+  svg:active{cursor:grabbing}
+  .zoom{position:absolute; left:12px; bottom:12px; display:flex; gap:6px}
+  .legend{position:absolute; right:12px; bottom:12px; display:flex; flex-wrap:wrap; gap:4px 10px; max-width:70%;
+    font-size:10.5px; color:var(--dim); background:rgba(10,15,30,.7); padding:6px 9px; border-radius:9px; border:1px solid var(--line)}
+  .edge{fill:none; stroke:#2b3a60; stroke-width:1.7; opacity:.55}
+  .edge.k-data{stroke:#6b4a2a}
+  .edge.k-async{stroke:#5a3a7a}
+  .edge.k-side{stroke:#2a3552; stroke-dasharray:4 5}
+  .edge.off{opacity:.1}
+  .edge.on{stroke:var(--accent); stroke-width:2.8; opacity:1; stroke-dasharray:8 8; animation:flow .85s linear infinite}
+  .edge.on.rev{animation-direction:reverse}
+  .edge.on.k-async{stroke:#c58bff}
+  .edge.on.k-side{stroke:#8fb0ff; stroke-dasharray:4 6}
+  @keyframes flow{from{stroke-dashoffset:0} to{stroke-dashoffset:-16}}
+  .edgeLabel{font-size:9.5px; fill:#6d80a8; text-anchor:middle}
+  .node{cursor:pointer}
+  .node rect{fill:var(--k); fill-opacity:.1; stroke:var(--k); stroke-opacity:.55; stroke-width:1.2; transition:opacity .15s}
+  .node text{text-anchor:middle; fill:#e9efff; font-size:13.5px; font-weight:600; pointer-events:none}
+  .node .sub{fill:#93a4cc; font-size:10.5px; font-weight:400}
+  .node.dim{opacity:.26}
+  .node.on rect{fill-opacity:.26; stroke-opacity:1; stroke-width:2.2; filter:drop-shadow(0 0 10px var(--k))}
+  .node.sel rect{stroke:#ffffff; stroke-opacity:.9}
+  .k-client{--k:var(--k-client)} .k-edge{--k:var(--k-edge)} .k-gw{--k:var(--k-gw)}
+  .k-compute{--k:var(--k-compute)} .k-data{--k:var(--k-data)} .k-async{--k:var(--k-async)}
+  .k-id{--k:var(--k-id)} .k-ops{--k:var(--k-ops)}
+  input[type=range]{width:100%; accent-color:#5ac8fa; margin:4px 0 8px}
+  .big{font-size:18px; font-weight:600; color:#dfeaff}
+  .row{display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:3px 0}
+  .row b{color:var(--text); font-weight:600}
+  code{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:#a9c4ea; background:#0b1226; padding:1px 5px; border-radius:5px}
+  @media (max-width:1180px){
+    .app{grid-template-columns:1fr; grid-template-rows:minmax(360px,52vh) auto auto}
+    #scenarios{order:2; border-right:none; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr; gap:6px}
+    #scenarios .eyebrow, #scenarios .legendbox{grid-column:1/-1}
+    #panel{order:3; border-left:none; border-top:1px solid var(--line)}
+    .canvaswrap{order:1}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure request flow</strong><span>distributed rate limiter · 40k decisions/s</span></div>
+  <div class="toolbar">
+    <button id="restart">Restart</button>
+    <button id="prev">Prev</button>
+    <button id="play">Play</button>
+    <button id="next">Next</button>
+    <span class="counter" id="counter">1 / 1</span>
+  </div>
+</header>
+
+<div class="app">
+  <aside id="scenarios">
+    <div class="eyebrow">Scenarios</div>
+    <div id="scenList"></div>
+    <div class="eyebrow" style="margin-top:14px">Legend</div>
+    <div class="legendbox" style="font-size:11px; color:var(--muted); line-height:1.9">
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-client);margin-right:6px"></i>Callers</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-edge);margin-right:6px"></i>Edge / WAF</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-gw);margin-right:6px"></i>Gateway (tier 1)</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-compute);margin-right:6px"></i>Limiter (tier 2)</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-data);margin-right:6px"></i>State / data</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-async);margin-right:6px"></i>Async pipeline</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-ops);margin-right:6px"></i>Ops / platform</div>
+    </div>
+  </aside>
+
+  <div class="canvaswrap">
+    <svg id="canvas" viewBox="0 0 1820 960" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <marker id="arw-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#3a4c74"></path>
+        </marker>
+        <marker id="arw-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#5ac8fa"></path>
+        </marker>
+      </defs>
+      <g id="world">
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+    <div class="zoom">
+      <button id="zin">+</button>
+      <button id="zout">−</button>
+      <button id="fit">Fit</button>
+    </div>
+    <div class="legend">Scroll to zoom · drag to pan · click a resource · ← → to step</div>
+  </div>
+
+  <aside id="panel">
+    <div class="card">
+      <div class="eyebrow" id="scEyebrow">Scenario</div>
+      <h2 id="scTitle"></h2>
+      <p class="muted" id="scSummary"></p>
+      <div class="stephead"><span id="stepIndex"></span><b id="stepCum"></b></div>
+      <h3 id="stepTitle"></h3>
+      <p id="stepText"></p>
+      <div class="chips" id="chips"></div>
+      <dl class="kv" id="kv"></dl>
+    </div>
+
+    <div class="card">
+      <h3>Latency added to a request</h3>
+      <div id="budget"></div>
+    </div>
+
+    <div class="card" id="resourceCard">
+      <h3>Resource</h3>
+      <p class="muted">Click any node in the diagram to inspect the Azure service behind it.</p>
+    </div>
+
+    <div class="card">
+      <h3>Capacity what-if</h3>
+      <p class="muted">Decisions per second at the edge. Drag to see what the tiers have to absorb.</p>
+      <input type="range" id="rps" min="5000" max="80000" step="1000" value="40000">
+      <div class="big"><span id="rpsOut">40,000</span> <span style="font-size:12px;color:var(--muted)">decisions/s</span></div>
+      <div class="row"><span>Limiter pods (400/s each, floor 12)</span><b id="podOut"></b></div>
+      <div class="row"><span>Strict decisions/s (5%)</span><b id="strictOut"></b></div>
+      <div class="row"><span>Lease refills/s</span><b id="refillOut"></b></div>
+      <div class="row"><span>Redis ops/s (strict + refills + claims)</span><b id="opsOut"></b></div>
+      <div class="row"><span>Redis shards (40k ops/s each, floor 2)</span><b id="shardOut"></b></div>
+      <div class="row"><span>Edge egress</span><b id="egOut"></b></div>
+      <div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+        <span>Indicative run cost</span><b id="costOut"></b>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Illustrative model, not a quote. Verify SKUs and prices on the Azure pricing calculator.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var NODES = [
+    { id:"client", x:40, y:300, w:210, h:150, kind:"client",
+      title:["Callers"], sub:["SDK · browser · internal","(not Azure)"] },
+    { id:"frontdoor", x:320, y:300, w:250, h:150, kind:"edge",
+      title:["Azure Front Door"], sub:["Premium · WAF rate rules","per IP 1,000/5 min · block 15"] },
+    { id:"apim", x:620, y:300, w:240, h:150, kind:"gw",
+      title:["API Management"], sub:["self-hosted gateways","tier 1: plan + per-key"] },
+    { id:"limiter", x:910, y:300, w:240, h:160, kind:"compute",
+      title:["Limiter decision API"], sub:["Container Apps · 12–200","leases · local GCRA"] },
+    { id:"redis", x:1200, y:300, w:250, h:160, kind:"data",
+      title:["Azure Managed Redis"], sub:["GCRA cells · 2 shards","zone redundant · noeviction"] },
+    { id:"cosmos", x:1200, y:80, w:250, h:110, kind:"data",
+      title:["Cosmos DB"], sub:["policy documents","versioned · change feed"] },
+    { id:"compiler", x:1500, y:80, w:240, h:110, kind:"ops",
+      title:["Quota compiler"], sub:["Container Apps Job","validate · compile"] },
+    { id:"bundle", x:1500, y:250, w:240, h:110, kind:"ops",
+      title:["Blob Storage"], sub:["signed policy bundle","immutable · ETag"] },
+    { id:"eh", x:1200, y:520, w:250, h:120, kind:"async",
+      title:["Event Hubs"], sub:["8 partitions · tenantId key","sampled allows · all denies"] },
+    { id:"rollup", x:1500, y:470, w:240, h:120, kind:"async",
+      title:["Rollup writer"], sub:["Container Apps · 2–8","idempotent usage"] },
+    { id:"pg", x:1500, y:650, w:240, h:110, kind:"data",
+      title:["PostgreSQL Flexible"], sub:["usage rollups · overrides","zone-redundant HA"] },
+    { id:"dx", x:1200, y:700, w:250, h:110, kind:"ops",
+      title:["Data Explorer"], sub:["deny forensics","90 days"] },
+    { id:"kv", x:320, y:520, w:250, h:110, kind:"ops",
+      title:["Key Vault"], sub:["secrets · rotation","private endpoint only"] },
+    { id:"obs", x:620, y:520, w:240, h:130, kind:"ops",
+      title:["App Insights + Logs"], sub:["SLIs · KQL · alerts","OpenTelemetry traces"] },
+    { id:"acr", x:320, y:700, w:250, h:110, kind:"ops",
+      title:["Container Registry"], sub:["immutable sha- tags","scan gates the deploy"] },
+    { id:"git", x:620, y:700, w:240, h:110, kind:"ops",
+      title:["GitHub Actions"], sub:["OIDC · no stored secrets","canary 10 → 50 → 100"] }
+  ];
+
+  var INFO = {
+    client: { service:"Callers", tier:"SDK, browser, internal services",
+      role:["Every request of the platform passes a decision","Sends Idempotency-Key on retries; honours Retry-After","A client that ignores Retry-After is the most common cause of a 429 storm"],
+      scale:"No client-side limiting is trusted; it is a courtesy, not a control.",
+      fail:"A retry loop without jitter turns one deny into a wave; the retry budget in §12.6 charges it back.",
+      doc:"§5, §10.5" },
+    frontdoor: { service:"Azure Front Door Premium", tier:"Premium · WAF in prevention mode",
+      role:["Anycast POPs terminate TLS near the caller","WAF managed + bot rules, per-IP rate rule 1,000/5 min, 15 min block","Refused requests cost nothing past the POP","Origin groups with Private Link and health probes"],
+      scale:"Grows with the platform; per-IP and per-ASN rules keep a flood from becoming a billable request.",
+      fail:"A false positive blocks a real customer: every block carries a rule id and the block rate per ASN is alerted.",
+      doc:"§12.2, §14.2" },
+    apim: { service:"API Management (self-hosted gateways)", tier:"Premium control plane + gateways on Container Apps",
+      role:["Validates JWT: issuer, audience, exp, scope","Tier-1 limits: plan counter and rate-limit-by-key, per gateway replica","Routes to the limiter with a 2–8 ms deadline","Copies RateLimit-Policy and RateLimit onto the response"],
+      scale:"The self-hosted gateway is the scale unit; a single unit cannot carry 40k rps with policies.",
+      fail:"Tier-1 counters are local to a replica, so N replicas admit up to N× the limit — convenience, never billing.",
+      doc:"§4.3, §12.3" },
+    limiter: { service:"Limiter decision API", tier:"Container Apps · 12 floor, 200 ceiling",
+      role:["Resolves limits from the loaded bundle, no I/O","Spends a tenant lease and local GCRA cells: 95% of decisions","Strict path: one EVALSHA for quota and money routes","Emits decidedBy so an operator sees lease vs redis at a glance"],
+      scale:"KEDA on concurrent decisions, 400/s per pod; a new pod is useless until its first lease lands.",
+      fail:"A crash costs at most its lease: 2 s of the tenant's rate, released by TTL in 3 s (§13.5).",
+      doc:"§10.2, §11.6, §13.5" },
+    redis: { service:"Azure Managed Redis", tier:"Balanced, memory-optimised, zone-redundant, 2 shards",
+      role:["Authoritative GCRA cells, quota windows and leases","Hash tag by tenant: a hierarchical check is one slot and one round trip","Noeviction: an evicted counter would reset a limit","Active geo-replication for a region loss"],
+      scale:"~4,500 ops/s at peak, 2 shards for blast radius not throughput; resize by partitioning (§9.4).",
+      fail:"A restore rewinds consumption: the runbook re-establishes it and takes max(cell, rollup).",
+      doc:"§8, §9, §13.4" },
+    cosmos: { service:"Azure Cosmos DB for NoSQL", tier:"autoscale RU/s, multi-region reads",
+      role:["Immutable policy versions with effective_at","Change feed drives the compiler","Never on the request path: pods read a compiled bundle"],
+      scale:"600 MB of documents for 25k tenants; RU/s is not a hot-path cost.",
+      fail:"A Cosmos outage stops policy changes; every pod keeps serving its loaded bundle.",
+      doc:"§7, §16.3" },
+    compiler: { service:"Quota compiler", tier:"Container Apps Job, 0–1",
+      role:["Validates a policy: schema and contracted rate ceiling","Compiles every active policy into one bundle","Precomputes emission_ms, burst_ms and route matchers","Signs the artifact and publishes it to Blob"],
+      scale:"Runs on a change notification and exits; a concurrency group prevents two compilers racing.",
+      fail:"A rejected policy is better than a bad bundle: validation failure leaves the previous bundle live.",
+      doc:"§5.4, §7.2" },
+    bundle: { service:"Blob Storage", tier:"Standard GPv2, immutable blobs",
+      role:["One signed bundle per generation","Pods poll a manifest with ETag, or get an Event Grid notification","A bad bundle is rolled back by pointer, never edited"],
+      scale:"A few MB per generation; every bundle is kept immutably for audit.",
+      fail:"A Blob outage changes nothing: pods keep the loaded bundle and the age alert fires at 10 minutes.",
+      doc:"§5.4, §16.3" },
+    eh: { service:"Event Hubs", tier:"Standard, 8 partitions",
+      role:["10% of allows and 100% of denies","Partition key tenantId, so a tenant's events are ordered","Feeds usage rollups and deny forensics","Capture to Blob for replay"],
+      scale:"~14 GB/day sampled; partitions bound parallelism, and lag is the freshness metric.",
+      fail:"A consumer outage grows lag, never loses usage; the rollup writer is idempotent on replay.",
+      doc:"§6, §15" },
+    rollup: { service:"Usage rollup writer", tier:"Container Apps · 2–8",
+      role:["Turns consumed units into billing-grade usage","Idempotent per (period, decision id)","Scales on Event Hubs lag, not CPU"],
+      scale:"Minutes of lag are acceptable; a month of loss is not.",
+      fail:"A replay after a crash must not double-bill: the write is on conflict do nothing.",
+      doc:"§6.6, §16.3" },
+    pg: { service:"Azure Database for PostgreSQL", tier:"Flexible Server, General Purpose, zone-redundant HA",
+      role:["Usage rollups and the overrides table","Policy versions and bundles' metadata","PITR 35 days and a read replica for reporting"],
+      scale:"Scale up for IOPS before sharding; 12M rollup rows/day aggregate into a small table.",
+      fail:"Zone-redundant HA: RPO 0, failover ~60 s; overrides are cached in pods for 60 s.",
+      doc:"§7, §13.2" },
+    dx: { service:"Azure Data Explorer", tier:"one cluster per region",
+      role:["Deny forensics: who is denied, by which limit, when","Abuse hunting across tenants and IPs","Customer-facing usage charts"],
+      scale:"90 days of denies is a few TB; retention is a cost decision, not a capacity one.",
+      fail:"A cluster outage affects investigations, never decisions: the online path does not read it.",
+      doc:"§15.4, §15.6" },
+    kv: { service:"Key Vault", tier:"Standard, private endpoint",
+      role:["Origin token, bundle signing keys, SIEM key","Two-key rotation: publish, wait 24 h, revoke","Nothing long-lived in an image or an environment variable"],
+      scale:"Secrets are cached in-process for 60 s; never a call per request.",
+      fail:"A Key Vault outage must not stop decisions: last-known-good values are cached.",
+      doc:"§4.1, §16.3" },
+    obs: { service:"Application Insights + Log Analytics", tier:"workspace-based, 90 days",
+      role:["One trace: POP → gateway → limiter → Redis → Event Hubs → rollup","Custom metrics: deny ratio, headroom, lease miss, skew","SLO burn alerts, and the wrong-deny alert for top tenants"],
+      scale:"5% sampling of allows, 100% of denies and errors.",
+      fail:"Ingestion cost is the surprise: sample reads hard, keep denials complete.",
+      doc:"§15" },
+    acr: { service:"Azure Container Registry", tier:"Standard, private endpoint",
+      role:["Immutable images tagged sha-<short>","Scanning gates a deploy","Pulled by managed identity"],
+      scale:"One registry; replication only for multi-region pulls.",
+      fail:"A registry outage never affects running revisions: deploys stop, the service does not.",
+      doc:"§16.4" },
+    git: { service:"GitHub Actions", tier:"OIDC federated credential",
+      role:["Build, scan, push, deploy, migrate","Canary 10% → 50% → 100% per region","Policy-compatible canary: a revision reads both schema versions"],
+      scale:"Concurrency groups prevent two deploys racing.",
+      fail:"A failed migration is the dangerous case: migrations are expand-only so the old revision still works.",
+      doc:"§16.4" }
+  };
+
+  var EDGES = [
+    { id:"e-client-fd",    a:"client",   as:"r", b:"frontdoor", bs:"l", kind:"main" },
+    { id:"e-fd-apim",      a:"frontdoor",as:"r", b:"apim",      bs:"l", kind:"main" },
+    { id:"e-apim-limiter", a:"apim",     as:"r", b:"limiter",   bs:"l", kind:"main" },
+    { id:"e-limiter-redis",a:"limiter",  as:"r", b:"redis",     bs:"l", kind:"data", label:"EVALSHA" },
+    { id:"e-limiter-eh",   a:"limiter",  as:"b", b:"eh",        bs:"l", kind:"async" },
+    { id:"e-eh-rollup",    a:"eh",       as:"r", b:"rollup",    bs:"l", kind:"async" },
+    { id:"e-rollup-pg",    a:"rollup",   as:"b", b:"pg",        bs:"t", kind:"data" },
+    { id:"e-eh-dx",        a:"eh",       as:"b", b:"dx",        bs:"t", kind:"side" },
+    { id:"e-cosmos-comp",  a:"cosmos",   as:"r", b:"compiler",  bs:"l", kind:"side" },
+    { id:"e-comp-bundle",  a:"compiler", as:"b", b:"bundle",    bs:"t", kind:"side", label:"publish" },
+    { id:"e-bundle-limiter",a:"bundle",  as:"l", b:"limiter",   bs:"t", kind:"side",
+      mid:[[1480,305],[1480,250]], label:"bundle" },
+    { id:"e-kv-apim",      a:"kv",       as:"r", b:"apim",      bs:"b", kind:"side", label:"secrets" },
+    { id:"e-apim-obs",     a:"apim",     as:"b", b:"obs",       bs:"t", kind:"side" },
+    { id:"e-limiter-obs",  a:"limiter",  as:"b", b:"obs",       bs:"r", kind:"side",
+      mid:[[1030,540],[860,540]] },
+    { id:"e-git-acr",      a:"git",      as:"l", b:"acr",       bs:"r", kind:"side", label:"deploy" },
+    { id:"e-acr-limiter", a:"acr",      as:"t", b:"limiter",   bs:"b", kind:"side",
+      mid:[[445,505],[1030,505]] }
+  ];
+
+  var SCENARIOS = [
+    { name:"Leased allow (the 95% path)", icon:"1",
+    summary:"One request, three tiers, no network call to shared state.",
+    steps:[
+      { title:"Caller sends the request", lat:0, nodes:["client"], edges:[],
+        text:"A server-to-server integration calls GET /v1/orders with a bearer token and, on a retry, the same Idempotency-Key.",
+        cache:"—", risk:"—" },
+      { title:"Nearest POP: TLS, WAF, per-IP rule", lat:2, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Front Door terminates TLS at the closest POP and evaluates WAF managed rules plus the per-IP rule of 1,000 requests per 5 minutes with a 15-minute block.",
+        cache:"—", risk:"A WAF false positive blocks a paying customer — every block carries a rule id" },
+      { title:"JWT valid, tier-1 plan counter", lat:2, nodes:["frontdoor","apim"], edges:["e-fd-apim"],
+        text:"The self-hosted gateway validates issuer, audience, exp and the api.invoke scope, then spends its own plan counter — per replica, and approximate by definition.",
+        cache:"tier 1 local", risk:"N replicas of one gateway admit up to N× the plan limit" },
+      { title:"Decision asked with a 2 ms deadline", lat:0, nodes:["apim","limiter"], edges:["e-apim-limiter"],
+        text:"{tenant, key, route, cost} is sent to a limiter pod with a 2 ms deadline. The deadline is the design: a limiter that answers late is a limiter that denies.",
+        cache:"—", risk:"A limiter without a deadline makes gateway p99 follow the limiter" },
+      { title:"Bundle resolved in memory", lat:0, nodes:["limiter","bundle"], edges:["e-bundle-limiter"],
+        text:"The pod reads the loaded, signed bundle: precomputed emission_ms, burst_ms and compiled route matchers. No Cosmos, no HTTP, no parsing on the hot path.",
+        cache:"bundle loaded", risk:"Resolving policy from Cosmos here turns a config outage into an outage" },
+      { title:"Spend the lease, then the local GCRA cells", lat:1, nodes:["limiter"], edges:[],
+        text:"The tenant lease has credit (it is refilled every 2 s or below 25%), so the tenant budget is spent locally, then the per-key and per-route GCRA cells — all in memory.",
+        cache:"lease + local", risk:"A lease that is too large inflates the over-admission bound (§10.2)" },
+      { title:"200 with the real headers", lat:1, nodes:["limiter","apim","frontdoor","client"], edges:["e-apim-limiter@rev","e-fd-apim@rev","e-client-fd@rev"],
+        text:"RateLimit-Policy: \"tenant_rate\";q=1000;w=1, \"key_rate\";q=120;w=1 and RateLimit: \"limit=120, remaining=87, reset=1\". Total added latency ≈ 6 ms, of which ~1 ms is the limiter.",
+        cache:"decidedBy: lease", risk:"—" }
+    ]},
+
+    { name:"Strict decision (quota, money)", icon:"2",
+    summary:"The 5% that must be exact pays a Redis round trip, and is allowed 6 ms.",
+    steps:[
+      { title:"A strict route arrives", lat:0, nodes:["client","frontdoor","apim"], edges:["e-client-fd","e-fd-apim"],
+        text:"POST /v1/orders is marked strict in the bundle, because it consumes a contractual monthly quota. The gateway's deadline widens to 8 ms.",
+        cache:"—", risk:"Marking too much strict moves 40k ops/s onto Redis" },
+      { title:"One EVALSHA, tenant hash tag", lat:2, nodes:["apim","limiter"], edges:["e-apim-limiter"],
+        text:"The limiter sends one EVALSHA. The tenant hash tag keeps every cell of a tenant in one slot, so tenant + key + quota is one script, one round trip.",
+        cache:"cold", risk:"Without the hash tag a hierarchical check becomes a cross-slot pipeline" },
+      { title:"Redis decides and writes atomically", lat:2, nodes:["limiter","redis"], edges:["e-limiter-redis"],
+        text:"The script reads the cell, compares against the emission interval and burst tolerance, writes the new TAT and the quota count, and returns allowed plus retryAfterMs. p99 ≈ 1.5 ms zone-local.",
+        cache:"cell updated", risk:"A read-then-write outside the script races two pods into one unit" },
+      { title:"Headers and the accounting event", lat:1, nodes:["limiter","eh"], edges:["e-limiter-eh"],
+        text:"The decision returns the quota consumption, and a decision event goes to Event Hubs with partition key tenantId — billing must not depend on Redis surviving the month.",
+        cache:"decidedBy: redis", risk:"—" },
+      { title:"202/200 back to the caller", lat:1, nodes:["limiter","apim","frontdoor","client"], edges:["e-apim-limiter@rev","e-fd-apim@rev","e-client-fd@rev"],
+        text:"RateLimit carries the remaining quota and reset; Retry-After appears only on a deny. Total ≈ 6 ms in-region, 25 ms if the check had to cross a region.",
+        cache:"—", risk:"A cross-region strict check on every request is a 25 ms tax nobody budgeted" }
+    ]},
+
+    { name:"Deny at the limiter", icon:"3",
+    summary:"Deny early, deny cheaply, and tell the client exactly how to behave.",
+    steps:[
+      { title:"A client loop exceeds 120 rps", lat:0, nodes:["client"], edges:[],
+        text:"A retry loop without backoff: one failed call, then a fixed 100 ms retry, and 40 clients behind one API key.",
+        cache:"—", risk:"The most common self-inflicted 429 storm in any API platform" },
+      { title:"Tier 0 lets it through", lat:2, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"Per-IP rules do not help: the loop is distributed across addresses but concentrated on one key. The edge does its job and passes it.",
+        cache:"—", risk:"Per-IP alone never stops a key-concentrated loop" },
+      { title:"Tier 1 is approximate, so tier 2 decides", lat:1, nodes:["frontdoor","apim","limiter"], edges:["e-fd-apim","e-apim-limiter"],
+        text:"The gateway's per-replica counter may or may not trip; the tenant and key cells do. The limiter denies with deniedBy: key_rate and retryAfterMs: 640.",
+        cache:"deny", risk:"If tier 1 were the only control, 40 replicas would admit 40× the limit" },
+      { title:"429 with RateLimit and Retry-After", lat:1, nodes:["limiter","apim","frontdoor","client"], edges:["e-apim-limiter@rev","e-fd-apim@rev","e-client-fd@rev"],
+        text:"The gateway returns 429 with application/problem+json, RateLimit: \"limit=120, remaining=0, reset=1\" and Retry-After: 1 — never 0, even when retryAfterMs is 40.",
+        cache:"—", risk:"A Retry-After of 0 teaches a client to retry immediately" },
+      { title:"The origin never sees it", lat:0, nodes:[], edges:[],
+        text:"The deny happened before the service. That is the whole economic argument of the limiter: the cheapest request is the one that never reaches the thing it was protecting.",
+        cache:"—", risk:"A deny that still calls the origin has already failed" }
+    ]},
+
+    { name:"Tier-0 stop at the edge", icon:"4",
+    summary:"A flood is a cost incident first; the edge is where it dies.",
+    steps:[
+      { title:"3M requests/s arrive", lat:0, nodes:["client","frontdoor"], edges:["e-client-fd"],
+        text:"A botnet of 50,000 addresses sends 3M rps. Every request that reaches the origin is a billable request and a load on tier 2.",
+        cache:"—", risk:"The bill can be the damage even when availability holds" },
+      { title:"WAF managed + bot rules drop ~95%", lat:0, nodes:["frontdoor"], edges:[],
+        text:"OWASP core and bot protection, plus per-IP rules of 1,000/5 min with a 15-minute block, stop ~95% at the POP. Nothing past the edge is billed.",
+        cache:"—", risk:"A tuned-out rule set moves the whole flood to tier 1 and 2" },
+      { title:"Per-ASN aggregation catches the rest", lat:0, nodes:["frontdoor"], edges:[],
+        text:"Addresses rotate, so the block is aggregated per ASN as well. Two dimensions again: a per-IP rule alone is free to defeat with a list of proxies.",
+        cache:"—", risk:"Shared NAT can put real customers behind a blocked ASN — alert on block rate per ASN" },
+      { title:"What is left reaches tier 1 with headers", lat:1, nodes:["frontdoor","apim","limiter"], edges:["e-fd-apim","e-apim-limiter"],
+        text:"The survivors get a normal decision: 0.5% of the flood reaches the limiter, which denies on the key dimension and logs the deny for forensics.",
+        cache:"deny", risk:"—" },
+      { title:"Security is paged by the block rate", lat:0, nodes:["obs"], edges:[],
+        text:"A block rate above 10% of requests for 5 minutes pages security, and the WAF and limiter deny rates are correlated on one workbook — a block spike without a deny spike means the edge is doing the work.",
+        cache:"—", risk:"A false positive needs a tuned allow list and a review loop, not a rule loosened in an incident" }
+    ]},
+
+    { name:"Whale tenant (hot hash tag)", icon:"5",
+    summary:"The cost of the tenant hash tag: one shard, one customer.",
+    steps:[
+      { title:"One tenant becomes 40% of traffic", lat:0, nodes:["client"], edges:[],
+        text:"A new enterprise customer sends 16,000 decisions/s. Hash tag by tenant is what makes hierarchical checks free, and it is also what concentrates this customer on one shard.",
+        cache:"—", risk:"This is the design's own tradeoff arriving in production" },
+      { title:"Its cells saturate one shard", lat:2, nodes:["client","frontdoor","apim","limiter"], edges:["e-client-fd","e-fd-apim","e-apim-limiter"],
+        text:"The tenant's strict decisions all land on one shard. Latency on that shard rises for every tenant whose cells share it.",
+        cache:"—", risk:"Other tenants denied for a reason that has nothing to do with their own usage" },
+      { title:"Bigger leases first: the cheapest lever", lat:1, nodes:["limiter","redis"], edges:["e-limiter-redis"],
+        text:"The tenant's lease grows (its rate is high, so 2 s of rate is a large grant with few refills). Most whale problems end here — no topology change.",
+        cache:"lease raised", risk:"A bigger lease also enlarges the over-admission bound; recompute §10.2" },
+      { title:"A dedicated shard (shard per whale)", lat:3, nodes:["redis"], edges:[],
+        text:"If the shard is still hot, the tenant's cells move to their own shard, dual-writing old and new keys with the conservative merge rule (max TAT), then flipping reads.",
+        cache:"dual-write", risk:"A merge with min(TAT) would mint capacity for the largest customer" },
+      { title:"Split sub-counters only as a last resort", lat:4, nodes:["redis"], edges:[],
+        text:"K sub-counters per limit, allowed only if the hashed sub-counter allows. It scales, and it introduces skew: one client that hashes to a busy sub-counter is denied early. Documented, never default.",
+        cache:"K cells", risk:"—" }
+    ]},
+
+    { name:"Redis failover, emergency cap", icon:"6",
+    summary:"Leases keep serving, strict keys stay closed, and nothing becomes a firehose.",
+    steps:[
+      { title:"A Redis zone fails", lat:0, nodes:["redis"], edges:[],
+        text:"The shard is unreachable for a few seconds while the platform promotes a replica.",
+        cache:"lost", risk:"—" },
+      { title:"The breaker opens, L1: lease-only", lat:5, nodes:["limiter","redis"], edges:["e-limiter-redis"],
+        text:"After 5 consecutive failures the circuit opens. Leases and local cells keep answering 95% of decisions; strict routes fail closed because they must not fail open.",
+        cache:"circuit OPEN", risk:"Retrying without a circuit turns a blip into a stampede on recovery" },
+      { title:"Past 30 s: the emergency cap (L2)", lat:0, nodes:["limiter"], edges:[],
+        text:"The pod admits at most failed_open_share of the plan — 30% by default — so a tenant gets a fraction of its plan rather than an unlimited firehose.",
+        cache:"fail open, capped", risk:"A cap of 100% is a licensing giveaway" },
+      { title:"Not-global quota: the bound is finite", lat:0, nodes:["limiter","redis","apim","frontdoor","client"], edges:["e-fd-apim@rev","e-client-fd@rev"],
+        text:"A 10,000 rps tenant with 100 pods and a 200-unit lease can deliver at most 20,000 units — two seconds of its rate — and then it stops. Over-admission is a number, not a hope.",
+        cache:"decidedBy: failopen", risk:"A lease without a TTL would let a crash hold capacity forever" },
+      { title:"Recovery is a ramp, not a switch", lat:0, nodes:["limiter","redis","obs"], edges:["e-limiter-redis","e-limiter-obs"],
+        text:"30% for a minute, then 60 s of ramp to 100% while the deny ratio is watched: the first minute after recovery is when the backlog lands all at once.",
+        cache:"ramping", risk:"An instant full-open recovery is a second outage, caused by the recovery" }
+    ]},
+
+    { name:"Window boundary burst", icon:"7",
+    summary:"Why a fixed window admits twice its limit, and what removes it.",
+    steps:[
+      { title:"A fixed window of 100 per minute", lat:0, nodes:["redis"], edges:[],
+        text:"One counter per window id, incremented with the period key. It is the cheapest algorithm and the one most products reach for first.",
+        cache:"1 cell", risk:"The arithmetic is right; the behaviour is not" },
+      { title:"100 at 59.9 s, 100 at 60.1 s", lat:0, nodes:["redis"], edges:[],
+        text:"Both bursts are within '100 per minute' by the counter's own arithmetic, and the client has sent 200 requests in 200 ms — twice the contract.",
+        cache:"2 windows", risk:"The counter cannot see across the boundary, because the boundary is the design" },
+      { title:"A sliding-window counter decays the previous window", lat:1, nodes:["redis"], edges:[],
+        text:"estimate = prev × (1 − elapsed) + current. The edge is smoothed instead of forgotten, with a small approximation; published analyses put the error around 6% for 33 windows per period.",
+        cache:"2–3 cells", risk:"It is still an approximation, and it still admits up to a limit in each of two adjacent windows" },
+      { title:"GCRA: no window at all", lat:1, nodes:["redis"], edges:[],
+        text:"One number, the theoretical arrival time. allow when TAT + T − tau ≤ now. There is no boundary to burst across, so the observed rate never exceeds the contract.",
+        cache:"1 cell", risk:"—" },
+      { title:"The same arithmetic, 20,000 times a second", lat:0, nodes:["limiter","redis"], edges:[],
+        text:"The local cell runs the same three lines in memory, which is why the default algorithm and the fast path are the same algorithm.",
+        cache:"local cell", risk:"A local cell with a long lease is exact only to the lease" }
+    ]},
+
+    { name:"Policy publish, dual limits", icon:"8",
+    summary:"The fastest incident lever in the system, and the one that can break everything.",
+    steps:[
+      { title:"A new version is authored", lat:0, nodes:["cosmos"], edges:[],
+        text:"An operator raises a key from 100 to 120 rps, with a reason, a ticket and effective_at at the next minute boundary. The old version is untouched: a fix is a new version.",
+        cache:"—", risk:"Editing a policy in place leaves no audit and no rollback" },
+      { title:"Validated against the contract", lat:0, nodes:["cosmos","compiler"], edges:["e-cosmos-comp"],
+        text:"The compiler checks the schema and the tenant's contracted_units_per_sec. A policy above the contract is rejected, never clamped: a clamp hides a contract error until an incident.",
+        cache:"—", risk:"Silently clamping turns a commercial mistake into a support ticket" },
+      { title:"Compiled and signed into one bundle", lat:0, nodes:["compiler"], edges:[],
+        text:"Every active policy is compiled into one artifact with precomputed emission_ms and burst_ms, route matchers, a bundle id, a SHA-256 and a signature.",
+        cache:"—", risk:"—" },
+      { title:"Pods load it and both limits apply", lat:0, nodes:["compiler","bundle","limiter"], edges:["e-comp-bundle","e-bundle-limiter"],
+        text:"Pods poll a manifest with ETag, verify the signature and swap the pointer. During the transition both versions are enforced: max(old,new) for a raise, min(old,new) for a shrink — never an instant 429.",
+        cache:"bundle-20260209-4", risk:"A shrink applied mid-minute denies a tenant that was within its limit" },
+      { title:"Rollback is one call, at a boundary", lat:0, nodes:["bundle","limiter","obs"], edges:["e-bundle-limiter"],
+        text:"POST /v1/policies/{id}:rollback moves the pointer and takes effect at the next boundary. Every pod is on it in ≤ 90 s. That is the fastest incident lever in the system — and it must be practised.",
+        cache:"rolled back", risk:"A lever nobody has practised is a lever nobody will use at 3 a.m." }
+    ]},
+
+    { name:"429 retry storm", icon:"9",
+    summary:"The limiter must not amplify the loop it is trying to stop.",
+    steps:[
+      { title:"One deny, forty clients retry", lat:0, nodes:["client"], edges:[],
+        text:"A customer's SDK retries on any 429 with a fixed 100 ms delay and no jitter. One deny becomes 400 requests per second.",
+        cache:"—", risk:"No jitter means every client retries in lockstep" },
+      { title:"The limiter's Retry-After is the signal", lat:1, nodes:["client","frontdoor","apim","limiter"], edges:["e-client-fd","e-fd-apim","e-apim-limiter"],
+        text:"Retry-After: 1, RateLimit: reset=1 and a problem+json body naming key_rate. A client that reads any one of the three can back off correctly.",
+        cache:"deny", risk:"A 429 without headers teaches the client to guess, and it guesses fast" },
+      { title:"The retry budget charges the loop", lat:1, nodes:["limiter"], edges:[],
+        text:"Retries above 5% of a key's allow rate are charged double, so an uncooperative client's own retries consume its budget instead of the platform's capacity.",
+        cache:"—", risk:"Without a budget the retry loop is free, and free amplification spreads" },
+      { title:"The deny wave is visible", lat:0, nodes:["limiter","eh","dx"], edges:["e-limiter-eh","e-eh-dx"],
+        text:"Denials are sampled at 100% into Event Hubs and Data Explorer, so 'who is retrying badly' is a query: tenant, key, reason, retry-after adherence.",
+        cache:"—", risk:"—" },
+      { title:"Correct the client, not the limit", lat:0, nodes:["obs"], edges:[],
+        text:"The fix is an SDK release and a support note, not a raised limit. Raising the limit to stop a retry storm converts a client bug into a capacity bill.",
+        cache:"—", risk:"Raising the limit is the most tempting wrong fix in this scenario" }
+    ]}
+  ];
+
+  var NODE_MAP = {};
+  NODES.forEach(function(n){ NODE_MAP[n.id] = n; });
+
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("canvas");
+  var edgesLayer = document.getElementById("edges");
+  var nodesLayer = document.getElementById("nodes");
+  var world = document.getElementById("world");
+
+  var state = { scenario:0, step:0, playing:false, timer:null, selected:null, idle:true };
+  var view = { x:0, y:0, k:1 };
+
+  function el(name, attrs){
+    var e = document.createElementNS(SVGNS, name);
+    if(attrs){ for(var k in attrs){ e.setAttribute(k, attrs[k]); } }
+    return e;
+  }
+
+  function anchor(n, side){
+    if(side === "l") return [n.x, n.y + n.h/2];
+    if(side === "t") return [n.x + n.w/2, n.y];
+    if(side === "b") return [n.x + n.w/2, n.y + n.h];
+    return [n.x + n.w, n.y + n.h/2];
+  }
+
+  function edgePoints(e){
+    var a = NODE_MAP[e.a], b = NODE_MAP[e.b];
+    var pts = [anchor(a, e.as)];
+    if(e.mid){ e.mid.forEach(function(p){ pts.push(p); }); }
+    pts.push(anchor(b, e.bs));
+    return pts;
+  }
+
+  function edgePathD(pts){
+    return "M " + pts.map(function(p){ return p[0] + " " + p[1]; }).join(" L ");
+  }
+
+  function build(){
+    EDGES.forEach(function(e){
+      var pts = edgePoints(e);
+      var p = el("path", { d: edgePathD(pts), "class": "edge k-" + e.kind, "data-edge": e.id,
+        "marker-end": "url(#arw-dim)" });
+      edgesLayer.appendChild(p);
+      if(e.label){
+        var mid = pts[Math.floor(pts.length/2)];
+        var t = el("text", { x: mid[0] + 4, y: mid[1] - 6, "class": "edgeLabel" });
+        t.textContent = e.label;
+        edgesLayer.appendChild(t);
+      }
+    });
+
+    NODES.forEach(function(n){
+      var g = el("g", { "class": "node k-" + n.kind, "data-id": n.id,
+        transform: "translate(" + n.x + "," + n.y + ")" });
+      g.appendChild(el("rect", { width: n.w, height: n.h, rx: 12, ry: 12 }));
+
+      var titleLines = n.title || [];
+      var subLines = n.sub || [];
+      var totalH = titleLines.length * 16 + (subLines.length ? subLines.length * 13 + 6 : 0);
+      var y = n.h / 2 - totalH / 2 + 11;
+
+      titleLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 16 });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+      y += titleLines.length * 16 + 6;
+      subLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 13, "class": "sub" });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+
+      g.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        state.selected = n.id;
+        render();
+      });
+      nodesLayer.appendChild(g);
+    });
+  }
+
+  function applyView(){
+    world.setAttribute("transform", "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
+  }
+
+  function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+
+  function render(){
+    var sc = SCENARIOS[state.scenario];
+    var st = sc.steps[state.step];
+    var activeNodes = {};
+    (st.nodes || []).forEach(function(id){ activeNodes[id] = true; });
+    var activeEdges = {};
+    var reversed = {};
+    (st.edges || []).forEach(function(id){
+      var parts = id.split("@");
+      activeEdges[parts[0]] = true;
+      if(parts[1] === "rev") reversed[parts[0]] = true;
+    });
+
+    NODES.forEach(function(n){
+      var g = nodesLayer.querySelector('[data-id="' + n.id + '"]');
+      if(!g) return;
+      var isOn = !!activeNodes[n.id];
+      var cls = "node k-" + n.kind;
+      if(state.idle){ /* overview */ }
+      else if(isOn) cls += " on";
+      else cls += " dim";
+      if(state.selected === n.id) cls += " sel";
+      g.setAttribute("class", cls);
+    });
+
+    EDGES.forEach(function(e){
+      var p = edgesLayer.querySelector('[data-edge="' + e.id + '"]');
+      if(!p) return;
+      var cls = "edge k-" + e.kind;
+      var on = !!activeEdges[e.id];
+      if(state.idle){
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      } else if(on){
+        cls += " on";
+        if(reversed[e.id]) cls += " rev";
+        p.setAttribute("marker-end", "url(#arw-on)");
+      } else {
+        cls += " off";
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      }
+      p.setAttribute("class", cls);
+    });
+
+    renderPanel(sc, st);
+    renderBudget(sc);
+    renderResource();
+  }
+
+  function renderPanel(sc, st){
+    var cumulative = 0;
+    for(var i = 0; i <= state.step; i++){ cumulative += sc.steps[i].lat; }
+
+    document.getElementById("scEyebrow").textContent = "Scenario " + (state.scenario + 1) + " of " + SCENARIOS.length;
+    document.getElementById("scTitle").textContent = sc.name;
+    document.getElementById("scSummary").textContent = sc.summary;
+    document.getElementById("stepIndex").textContent = "Step " + (state.step + 1) + " of " + sc.steps.length;
+    document.getElementById("stepCum").textContent = (cumulative ? cumulative + " ms so far" : "start");
+    document.getElementById("stepTitle").textContent = st.title;
+    document.getElementById("stepText").textContent = st.text;
+    document.getElementById("counter").textContent = (state.step + 1) + " / " + sc.steps.length;
+
+    var chips = [];
+    chips.push('<span class="chip">+<b>' + st.lat + ' ms</b></span>');
+    chips.push('<span class="chip">cumulative <b>' + cumulative + ' ms</b></span>');
+    if(st.cache){ chips.push('<span class="chip">state <b>' + esc(st.cache) + '</b></span>'); }
+    document.getElementById("chips").innerHTML = chips.join("");
+
+    var kv = [];
+    kv.push("<dt>Nodes</dt><dd>" + esc((st.nodes || []).length ? (st.nodes || []).map(nameOf).join(", ") : "none") + "</dd>");
+    if(st.risk && st.risk !== "—"){
+      kv.push('<dt>Risk</dt><dd style="color:#ffb3b3">' + esc(st.risk) + "</dd>");
+    } else {
+      kv.push("<dt>Risk</dt><dd>none on this hop</dd>");
+    }
+    document.getElementById("kv").innerHTML = kv.join("");
+  }
+
+  function nameOf(id){
+    var n = NODE_MAP[id];
+    return n ? n.title.join(" ") : id;
+  }
+
+  function esc(s){
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function renderBudget(sc){
+    var max = 0;
+    sc.steps.forEach(function(s){ max = Math.max(max, s.lat); });
+    if(max === 0) max = 1;
+    var rows = sc.steps.map(function(s, i){
+      var w = Math.max(2, Math.round(s.lat / max * 100));
+      return '<div class="bar' + (i === state.step ? " cur" : "") + '">' +
+        "<span>" + (i + 1) + "</span>" +
+        '<span class="track"><span class="fill" style="width:' + w + '%"></span></span>' +
+        '<span class="v">' + s.lat + " ms</span></div>";
+    });
+    document.getElementById("budget").innerHTML = rows.join("");
+  }
+
+  function renderResource(){
+    var card = document.getElementById("resourceCard");
+    if(!state.selected){
+      card.innerHTML = "<h3>Resource</h3><p class=\"muted\">Click any node in the diagram to inspect the Azure service behind it.</p>";
+      return;
+    }
+    var n = NODE_MAP[state.selected];
+    var info = INFO[state.selected];
+    var html = ["<h3>" + esc(n.title.join(" ")) + "</h3>"];
+    html.push('<div class="eyebrow">' + esc(info.service) + "</div>");
+    html.push('<p class="muted" style="margin-bottom:8px">' + esc(info.tier) + "</p>");
+    html.push('<dl class="kv" style="grid-template-columns:60px 1fr">');
+    html.push("<dt>Role</dt><dd>" + info.role.map(esc).join("<br>") + "</dd>");
+    html.push("<dt>Scaling</dt><dd>" + esc(info.scale) + "</dd>");
+    html.push("<dt>Failure</dt><dd>" + esc(info.fail) + "</dd>");
+    html.push("<dt>Design</dt><dd><code>" + esc(info.doc) + "</code> in system-design.md</dd>");
+    html.push("</dl>");
+    card.innerHTML = html.join("");
+  }
+
+  function setStep(i){
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    state.step = clamp(i, 0, sc.steps.length - 1);
+    if(state.step === sc.steps.length - 1){ stopPlaying(); }
+    render();
+  }
+
+  function setScenario(i){
+    stopPlaying();
+    state.idle = false;
+    state.scenario = i;
+    state.step = 0;
+    renderScenarios();
+    render();
+  }
+
+  function renderScenarios(){
+    var list = document.getElementById("scenList");
+    list.innerHTML = SCENARIOS.map(function(s, i){
+      return '<button class="scen' + (i === state.scenario ? " active" : "") + '" data-scen="' + i + '">' +
+        "<b>" + (i + 1) + ". " + esc(s.name) + "</b><i>" + esc(s.name2 || "") + "</i></button>";
+    }).join("");
+    Array.prototype.forEach.call(list.querySelectorAll(".scen"), function(btn){
+      btn.addEventListener("click", function(){ setScenario(parseInt(btn.getAttribute("data-scen"), 10)); });
+    });
+  }
+
+  function play(){
+    if(state.playing){ stopPlaying(); return; }
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    if(state.step >= sc.steps.length - 1) state.step = 0;
+    render();
+    state.playing = true;
+    document.getElementById("play").textContent = "Pause";
+    state.timer = setInterval(function(){
+      var s = SCENARIOS[state.scenario];
+      if(state.step >= s.steps.length - 1){ stopPlaying(); return; }
+      state.step += 1;
+      render();
+    }, 2100);
+  }
+
+  function stopPlaying(){
+    state.playing = false;
+    document.getElementById("play").textContent = "Play";
+    if(state.timer){ clearInterval(state.timer); state.timer = null; }
+  }
+
+  function updateWhatIf(){
+    var rps = parseInt(document.getElementById("rps").value, 10);
+    var pods = Math.max(12, Math.ceil(rps / 400));
+    var strict = Math.round(rps * 0.05);
+    var refills = Math.round(pods * 20 / 2);
+    var claims = Math.round(rps * 0.0375);
+    var ops = strict + refills + claims;
+    var shards = Math.max(2, Math.ceil(ops * 3 / 40000));
+    var egress = Math.round(rps * 1.2 * 8 / 1000);
+    var cost = Math.round(30000 * (rps / 40000) + pods * 45 + shards * 1900 + 4000);
+
+    document.getElementById("rpsOut").textContent = fmt(rps);
+    document.getElementById("podOut").textContent = pods;
+    document.getElementById("strictOut").textContent = fmt(strict);
+    document.getElementById("refillOut").textContent = fmt(refills);
+    document.getElementById("opsOut").textContent = fmt(ops);
+    document.getElementById("shardOut").textContent = shards;
+    document.getElementById("egOut").textContent = egress + " Mbps";
+    document.getElementById("costOut").textContent = "≈ $" + Math.round(cost / 1000) + "k / month";
+  }
+
+  function fmt(n){
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  var drag = null;
+  var moved = 0;
+
+  svg.addEventListener("pointerdown", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    moved = 0;
+    if(svg.setPointerCapture){ try { svg.setPointerCapture(e.pointerId); } catch(err){} }
+  });
+
+  svg.addEventListener("pointermove", function(e){
+    if(!drag) return;
+    var dx = e.clientX - drag.x;
+    var dy = e.clientY - drag.y;
+    moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+    view.x = drag.vx + dx * (1820 / svg.clientWidth);
+    view.y = drag.vy + dy * (960 / svg.clientHeight);
+    applyView();
+  });
+
+  function endDrag(){ drag = null; }
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("pointerleave", endDrag);
+
+  function svgPoint(e){
+    var p = svg.createSVGPoint();
+    p.x = e.clientX; p.y = e.clientY;
+    var m = svg.getScreenCTM();
+    if(!m) return { x: 910, y: 480 };
+    var q = p.matrixTransform(m.inverse());
+    return { x: q.x, y: q.y };
+  }
+
+  svg.addEventListener("wheel", function(e){
+    e.preventDefault();
+    var pt = svgPoint(e);
+    var f = Math.exp(-e.deltaY * 0.0016);
+    zoomAt(pt.x, pt.y, f);
+  }, { passive: false });
+
+  function zoomAt(ax, ay, f){
+    var k = clamp(view.k * f, 0.45, 2.6);
+    f = k / view.k;
+    view.x = ax - f * (ax - view.x);
+    view.y = ay - f * (ay - view.y);
+    view.k = k;
+    applyView();
+  }
+
+  document.getElementById("zin").addEventListener("click", function(){ zoomAt(910, 480, 1.2); });
+  document.getElementById("zout").addEventListener("click", function(){ zoomAt(910, 480, 1 / 1.2); });
+  document.getElementById("fit").addEventListener("click", function(){
+    view = { x:0, y:0, k:1 }; applyView();
+  });
+
+  document.getElementById("next").addEventListener("click", function(){ stopPlaying(); setStep(state.step + 1); });
+  document.getElementById("prev").addEventListener("click", function(){ stopPlaying(); setStep(state.step - 1); });
+  document.getElementById("restart").addEventListener("click", function(){ stopPlaying(); setStep(0); });
+  document.getElementById("play").addEventListener("click", play);
+  document.getElementById("rps").addEventListener("input", updateWhatIf);
+
+  svg.addEventListener("click", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    if(moved > 6) return;
+    state.selected = null;
+    render();
+  });
+
+  window.addEventListener("keydown", function(e){
+    if(e.key === "ArrowRight"){ stopPlaying(); setStep(state.step + 1); }
+    else if(e.key === "ArrowLeft"){ stopPlaying(); setStep(state.step - 1); }
+    else if(e.key === " "){ e.preventDefault(); play(); }
+    else if(e.key === "Escape"){ state.selected = null; render(); }
+  });
+
+  SCENARIOS.forEach(function(s){
+    s.name2 = s.steps.length + " steps · " + (s.steps.reduce(function(a, x){ return a + x.lat; }, 0)) + " ms added";
+  });
+
+  build();
+  applyView();
+  renderScenarios();
+  render();
+  updateWhatIf();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0f1e" />
+    <title>Listen — the system design docs, read aloud</title>
+    <link rel="stylesheet" href="./listen.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <a class="back" href="../">Labs</a>
+        <strong>Listen</strong>
+      </div>
+      <a class="feed" id="feed" href="../feed.xml">Podcast feed</a>
+    </header>
+
+    <main>
+      <p class="status" id="status">Loading…</p>
+      <p class="empty" id="empty" hidden>
+        No episodes yet. Run the <b>narration</b> workflow from the Actions tab, then come back.
+      </p>
+
+      <button class="continue" id="continue" hidden></button>
+
+      <section class="player" id="player" hidden>
+        <p class="eyebrow" id="playerCollection"></p>
+        <h1 id="playerTitle"></h1>
+
+        <audio id="audio" preload="metadata" playsinline></audio>
+
+        <div class="scrub">
+          <input id="seek" type="range" min="0" max="1" step="0.5" value="0" aria-label="position" />
+          <div class="times"><span id="position">0:00</span><span id="duration">0:00</span></div>
+        </div>
+
+        <div class="transport">
+          <button id="prev" type="button" aria-label="previous episode">Prev</button>
+          <button id="back" type="button" aria-label="back 15 seconds">−15</button>
+          <button id="play" class="play" type="button" aria-label="play or pause">Play</button>
+          <button id="forward" type="button" aria-label="forward 15 seconds">+15</button>
+          <button id="next" type="button" aria-label="next episode">Next</button>
+          <select id="speed" aria-label="speed">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+        </div>
+
+        <ol class="marks" id="marks" hidden></ol>
+
+        <p class="links">
+          <a id="download" href="#" download>Download this episode</a>
+          <span>MP3, for offline in Files or a podcast app</span>
+        </p>
+      </section>
+
+      <section class="library" id="library"></section>
+    </main>
+
+    <script type="module" src="./listen.js"></script>
+  </body>
+</html>

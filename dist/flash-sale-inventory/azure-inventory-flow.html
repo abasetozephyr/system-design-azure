@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure request flow — flash-sale inventory</title>
+<style>
+  :root{
+    --bg:#0a0f1e; --bg2:#0e1529; --panel:#111a31; --panel2:#16203b;
+    --line:#28365c; --text:#e9efff; --muted:#8fa2cc; --dim:#5c6d93;
+    --accent:#5ac8fa; --danger:#ff7a7a;
+    --k-client:#8f9bea; --k-edge:#4c8dff; --k-gw:#8b7bf0; --k-compute:#22b8a6;
+    --k-data:#f0a13a; --k-async:#b46bf0; --k-id:#3ec8e0; --k-ops:#7f8ba8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:radial-gradient(1200px 700px at 60% -10%, #14213f 0%, var(--bg) 60%);
+    color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  }
+  header{
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    padding:10px 16px; border-bottom:1px solid var(--line); background:rgba(10,15,30,.85); backdrop-filter:blur(8px);
+  }
+  .brand{display:flex; align-items:baseline; gap:10px}
+  .brand strong{font-size:15px; letter-spacing:.2px}
+  .brand span{color:var(--muted); font-size:12px}
+  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  button{
+    font:inherit; font-size:12.5px; color:var(--text); background:var(--panel2);
+    border:1px solid var(--line); border-radius:9px; padding:6px 11px; cursor:pointer;
+  }
+  button:hover{border-color:#41619e; background:#1b2745}
+  .counter{color:var(--muted); font-size:12px; min-width:56px; text-align:center}
+  .app{flex:1; min-height:0; display:grid; grid-template-columns:250px minmax(0,1fr) 390px}
+  aside{overflow:auto; background:var(--bg2)}
+  #scenarios{border-right:1px solid var(--line); padding:14px 12px}
+  #panel{border-left:1px solid var(--line); padding:14px 14px 28px}
+  .eyebrow{font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:4px}
+  h2{font-size:13px; margin:0 0 6px}
+  h3{font-size:12.5px; margin:0 0 8px}
+  .muted{color:var(--muted); font-size:12px; margin:0 0 10px}
+  .scen{
+    display:block; width:100%; text-align:left; margin-bottom:6px; padding:8px 10px;
+    background:transparent; border:1px solid transparent; border-radius:9px; cursor:pointer; color:var(--text);
+  }
+  .scen:hover{background:var(--panel)}
+  .scen.active{background:var(--panel2); border-color:#3f7fd0}
+  .scen b{display:block; font-size:12.5px; font-weight:600}
+  .scen i{display:block; font-size:11px; color:var(--muted); font-style:normal; margin-top:2px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px}
+  .stephead{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--dim); margin:2px 0 6px}
+  .stephead b{color:var(--accent); font-size:12px; font-weight:600}
+  #stepTitle{font-size:14px; margin:0 0 6px}
+  #stepText{font-size:12.5px; color:#c8d5f0; margin:0 0 10px}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+  .chip{font-size:11px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--muted)}
+  .chip b{color:var(--text); font-weight:600}
+  .kv{display:grid; grid-template-columns:74px 1fr; gap:4px 10px; font-size:12px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0; color:#cdd9f2}
+  .bar{display:grid; grid-template-columns:16px 1fr 62px; gap:8px; align-items:center; font-size:11px; margin-bottom:4px; color:var(--muted)}
+  .bar .track{height:8px; background:#0b1226; border-radius:6px; overflow:hidden; border:1px solid #1b2848}
+  .bar .fill{display:block; height:100%; background:linear-gradient(90deg,#2f6fbb,#5ac8fa)}
+  .bar.cur .fill{background:linear-gradient(90deg,#9a5a2a,#f0a13a)}
+  .bar .v{text-align:right; color:#b9c8e6}
+  .canvaswrap{position:relative; min-width:0; min-height:0; overflow:hidden}
+  svg{width:100%; height:100%; display:block; touch-action:none; cursor:grab}
+  svg:active{cursor:grabbing}
+  .zoom{position:absolute; left:12px; bottom:12px; display:flex; gap:6px}
+  .legend{position:absolute; right:12px; bottom:12px; display:flex; flex-wrap:wrap; gap:4px 10px; max-width:70%;
+    font-size:10.5px; color:var(--dim); background:rgba(10,15,30,.7); padding:6px 9px; border-radius:9px; border:1px solid var(--line)}
+  .edge{fill:none; stroke:#2b3a60; stroke-width:1.7; opacity:.55}
+  .edge.k-data{stroke:#6b4a2a}
+  .edge.k-async{stroke:#5a3a7a}
+  .edge.k-side{stroke:#2a3552; stroke-dasharray:4 5}
+  .edge.off{opacity:.1}
+  .edge.on{stroke:var(--accent); stroke-width:2.8; opacity:1; stroke-dasharray:8 8; animation:flow .85s linear infinite}
+  .edge.on.rev{animation-direction:reverse}
+  .edge.on.k-async{stroke:#c58bff}
+  .edge.on.k-side{stroke:#8fb0ff; stroke-dasharray:4 6}
+  @keyframes flow{from{stroke-dashoffset:0} to{stroke-dashoffset:-16}}
+  .edgeLabel{font-size:9.5px; fill:#6d80a8; text-anchor:middle}
+  .node{cursor:pointer}
+  .node rect{fill:var(--k); fill-opacity:.1; stroke:var(--k); stroke-opacity:.55; stroke-width:1.2; transition:opacity .15s}
+  .node text{text-anchor:middle; fill:#e9efff; font-size:13.5px; font-weight:600; pointer-events:none}
+  .node .sub{fill:#93a4cc; font-size:10.5px; font-weight:400}
+  .node.dim{opacity:.26}
+  .node.on rect{fill-opacity:.26; stroke-opacity:1; stroke-width:2.2; filter:drop-shadow(0 0 10px var(--k))}
+  .node.sel rect{stroke:#ffffff; stroke-opacity:.9}
+  .k-client{--k:var(--k-client)} .k-edge{--k:var(--k-edge)} .k-gw{--k:var(--k-gw)}
+  .k-compute{--k:var(--k-compute)} .k-data{--k:var(--k-data)} .k-async{--k:var(--k-async)}
+  .k-id{--k:var(--k-id)} .k-ops{--k:var(--k-ops)}
+  input[type=range]{width:100%; accent-color:#5ac8fa; margin:4px 0 8px}
+  .big{font-size:18px; font-weight:600; color:#dfeaff}
+  .row{display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:3px 0}
+  .row b{color:var(--text); font-weight:600}
+  code{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:#a9c4ea; background:#0b1226; padding:1px 5px; border-radius:5px}
+  @media (max-width:1180px){
+    .app{grid-template-columns:1fr; grid-template-rows:minmax(360px,52vh) auto auto}
+    #scenarios{order:2; border-right:none; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr; gap:6px}
+    #scenarios .eyebrow, #scenarios .legendbox{grid-column:1/-1}
+    #panel{order:3; border-left:none; border-top:1px solid var(--line)}
+    .canvaswrap{order:1}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure request flow</strong><span>flash-sale inventory · 15,000 attempts/s · 50,000 units</span></div>
+  <div class="toolbar">
+    <button id="restart">Restart</button>
+    <button id="prev">Prev</button>
+    <button id="play">Play</button>
+    <button id="next">Next</button>
+    <span class="counter" id="counter">1 / 1</span>
+  </div>
+</header>
+
+<div class="app">
+  <aside id="scenarios">
+    <div class="eyebrow">Scenarios</div>
+    <div id="scenList"></div>
+    <div class="eyebrow" style="margin-top:14px">Legend</div>
+    <div class="legendbox" style="font-size:11px; color:var(--muted); line-height:1.9">
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-client);margin-right:6px"></i>Buyers, bots, PSP</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-edge);margin-right:6px"></i>Edge / Front Door</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-gw);margin-right:6px"></i>Gateway (APIM)</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-compute);margin-right:6px"></i>Services (Container Apps)</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-data);margin-right:6px"></i>State / data</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-async);margin-right:6px"></i>Async pipeline</div>
+      <div><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k-ops);margin-right:6px"></i>Ops / platform</div>
+    </div>
+  </aside>
+
+  <div class="canvaswrap">
+    <svg id="canvas" viewBox="0 0 1820 960" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <marker id="arw-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#3a4c74"></path>
+        </marker>
+        <marker id="arw-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#5ac8fa"></path>
+        </marker>
+      </defs>
+      <g id="world">
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+    <div class="zoom">
+      <button id="zin">+</button>
+      <button id="zout">−</button>
+      <button id="fit">Fit</button>
+    </div>
+    <div class="legend">Scroll to zoom · drag to pan · click a resource · ← → to step</div>
+  </div>
+
+  <aside id="panel">
+    <div class="card">
+      <div class="eyebrow" id="scEyebrow">Scenario</div>
+      <h2 id="scTitle"></h2>
+      <p class="muted" id="scSummary"></p>
+      <div class="stephead"><span id="stepIndex"></span><b id="stepCum"></b></div>
+      <h3 id="stepTitle"></h3>
+      <p id="stepText"></p>
+      <div class="chips" id="chips"></div>
+      <dl class="kv" id="kv"></dl>
+    </div>
+
+    <div class="card">
+      <h3>Latency added to the buyer</h3>
+      <div id="budget"></div>
+    </div>
+
+    <div class="card">
+      <h3>Capacity what-if</h3>
+      <p class="muted">Purchase attempts per second at the door, for one hot SKU. Drag to see what each tier has to absorb.</p>
+      <input type="range" id="rps" min="2000" max="30000" step="500" value="15000">
+      <div class="big"><span id="rpsOut">15,000</span> <span style="font-size:12px;color:var(--muted)">attempts/s</span></div>
+      <div class="row"><span>Admitted (one key's ceiling 8,000/s)</span><b id="admitOut"></b></div>
+      <div class="row"><span>Queue growth/s</span><b id="queueOut"></b></div>
+      <div class="row"><span>Sell-out time (50,000 units)</span><b id="selloutOut"></b></div>
+      <div class="row"><span>Ledger inserts/s (% of 12,000 ceiling)</span><b id="sqlOut"></b></div>
+      <div class="row"><span>Redis script calls/s</span><b id="redisOut"></b></div>
+      <div class="row"><span>API replicas (300 admitted/s each)</span><b id="podOut"></b></div>
+      <div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+        <span>Indicative run cost</span><b id="costOut"></b>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Illustrative model, not a quote. Verify SKUs and prices on the Azure pricing calculator.</p>
+    </div>
+
+    <div class="card" id="resourceCard">
+      <h3>Resource</h3>
+      <p class="muted">Click any node in the diagram to inspect the Azure service behind it.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var NODES = [
+    { id:"buyer", x:40, y:300, w:210, h:150, kind:"client",
+      title:["Buyers and bots"], sub:["1.2M in the first minute","(not Azure)"] },
+    { id:"frontdoor", x:300, y:300, w:240, h:150, kind:"edge",
+      title:["Azure Front Door"], sub:["Premium · WAF · queue page","page cache · stock 1 s TTL"] },
+    { id:"page", x:300, y:80, w:240, h:120, kind:"edge",
+      title:["Storefront and queue page"], sub:["Static Web Apps + Blob","cached, 98% at the POP"] },
+    { id:"apim", x:600, y:300, w:230, h:150, kind:"gw",
+      title:["API Management"], sub:["JWT · ticket signature","30 attempts/min per buyer"] },
+    { id:"reserve", x:890, y:300, w:250, h:160, kind:"compute",
+      title:["Reservation API"], sub:["Container Apps · 8–60","allocate, confirm, release"] },
+    { id:"ticket", x:600, y:540, w:230, h:120, kind:"compute",
+      title:["Ticket issuer"], sub:["sequence + admission rate","a clock, not a queue"] },
+    { id:"feed", x:890, y:540, w:250, h:130, kind:"compute",
+      title:["Stock feed"], sub:["1 Hz, per SKU","sold out and restock"] },
+    { id:"redis", x:1200, y:270, w:250, h:170, kind:"data",
+      title:["Azure Managed Redis"], sub:["one key per SKU · noeviction","stock, holds, buyer key"] },
+    { id:"sql", x:1200, y:520, w:250, h:150, kind:"data",
+      title:["Azure SQL"], sub:["the reservation ledger","8 vCores · zone redundant"] },
+    { id:"psp", x:890, y:80, w:250, h:110, kind:"client",
+      title:["Payment provider"], sub:["hosted fields · p95 1.8 s","(not Azure)"] },
+    { id:"webhook", x:1200, y:80, w:250, h:110, kind:"compute",
+      title:["Payment webhook"], sub:["signature verified","confirm is idempotent"] },
+    { id:"sb", x:1500, y:270, w:260, h:150, kind:"async",
+      title:["Service Bus"], sub:["Premium · 8 MU","hold expiry, scheduled"] },
+    { id:"expiry", x:1500, y:480, w:260, h:150, kind:"async",
+      title:["Expiry consumer"], sub:["releases at expires_at","ZREM guard, exactly once"] },
+    { id:"eh", x:1500, y:690, w:260, h:110, kind:"async",
+      title:["Event Hubs"], sub:["8 partitions · sku key","sell-through telemetry"] },
+    { id:"adx", x:1200, y:730, w:250, h:110, kind:"ops",
+      title:["Data Explorer"], sub:["30 days of drop curves","the plan against reality"] },
+    { id:"obs", x:40, y:520, w:210, h:120, kind:"ops",
+      title:["App Insights"], sub:["one trace end to end","oversell and drift alerts"] },
+    { id:"kv", x:40, y:740, w:210, h:110, kind:"ops",
+      title:["Key Vault"], sub:["ticket key · PSP secret","two-key rotation"] },
+    { id:"acr", x:300, y:740, w:240, h:110, kind:"ops",
+      title:["Container Registry"], sub:["immutable sha- tags","scan gates the deploy"] },
+    { id:"git", x:600, y:740, w:230, h:110, kind:"ops",
+      title:["GitHub Actions"], sub:["OIDC · no stored secrets","the drop calendar"] }
+  ];
+
+  var INFO = {
+    buyer: { service:"Buyers and bots", tier:"1.2M arriving in the first minute; ~20% bots at T+0",
+      role:["2 page views each, then one purchase attempt per unit they want","Honours Retry-After, and never retries a 409 sold_out","A browser with no ticket is served the queue page, never an API error"],
+      scale:"The crowd is the input to the design, not a surprise: it is the calendar and the queue's reason to exist.",
+      fail:"A client retrying 409 sold_out is the self-inflicted spike: 1.2M browsers every 100 ms is 12M wasted attempts a second.",
+      doc:"§12.1, §14.4" },
+    frontdoor: { service:"Azure Front Door Premium", tier:"Premium · WAF in prevention mode · caching",
+      role:["Anycast POPs terminate TLS near the buyer","WAF managed and bot rules, per-IP rate rules, per-ASN aggregation","Serves the storefront and the queue page from cache; 98% of page reads never reach the origin","Caches the stock read for 1 s and holds the segment cache for the drop's SKUs"],
+      scale:"96 Gbps of page egress at peak and 40,000 page reads/s; the origin sees 800 reads/s after the cache.",
+      fail:"A cache-busting page is an origin outage: every drop page is static, cacheable and versioned by URL.",
+      doc:"§5.1, §12.2, §16.1" },
+    page: { service:"Static Web Apps + Blob Storage", tier:"Standard, behind Front Door",
+      role:["The product page, the queue page and the drop's copy","A countdown rendered from the ticket, with no polling","A stock number fetched at most once every 5 seconds, from the edge"],
+      scale:"A static artefact: the drop's biggest traffic is a few files, so it is a cache problem and not a compute problem.",
+      fail:"If the page needs the origin to render, the page is down exactly when the sale is fine.",
+      doc:"§5.1, §12.8" },
+    apim: { service:"API Management", tier:"Premium control plane + self-hosted gateways on Container Apps",
+      role:["Validates the JWT: issuer, audience, exp, scope, and derives the buyer from sub","Verifies the ticket's HMAC, drop, region, not_before and grace window","Applies 30 attempts a minute per sub, the courtesy limit that stops a retry loop","Routes to the reservation API with a 2 s deadline"],
+      scale:"The self-hosted gateway is the scale unit; a single APIM unit cannot carry 8,000 allocations/s with policies.",
+      fail:"The per-identity quota is a courtesy and never a correctness control: a buyer refused there sees a 429 with Retry-After, not a lost unit.",
+      doc:"§5.3, §14.2" },
+    reserve: { service:"Reservation API", tier:"Azure Container Apps · 8 floor, 60 peak, zone redundant",
+      role:["Derives the reservation id from the client's Idempotency-Key before allocating","Runs one EVALSHA on the SKU's key: the whole decision, one round trip","Writes the ledger row synchronously, then schedules the expiry","Returns 201 with the hold, or 409 sold_out with no script call once the flag is closed"],
+      scale:"KEDA on concurrent requests, 300 admitted attempts/s per replica; 27 replicas at the 8,000/s ceiling.",
+      fail:"A pod that dies mid-request loses nothing: the hold either committed (and its row exists) or it did not, and the client's retry is the same reservation.",
+      doc:"§5.3, §11.1, §13.5" },
+    ticket: { service:"Ticket issuer", tier:"Container Apps · 4–20 replicas",
+      role:["One INCR for a sequence number, then not_before = start + seq / admit_rate","Signs the claims with HMAC-SHA256: drop, not_before, expiry","Issues a ticket that a browser can hold for 15 minutes without a phone home","Stops issuing when the SKU's state is not open"],
+      scale:"20,000 tickets a second at the arrival peak; the sequence number shards freely because the skew it adds is under a second.",
+      fail:"A queue reset skews order, never stock: the counter's TTL outlives the drop, and no ticket can allocate twice.",
+      doc:"§5.2, §11.4, §12.3" },
+    feed: { service:"Stock feed", tier:"Container Apps · 2–6 replicas, one writer per SKU",
+      role:["Publishes remaining and state per SKU at 1 Hz","Announces the next restock time, and the second wave at T+10","Fans out through Front Door's cache, so 1.2M pages cost the origin a handful of reads"],
+      scale:"A handful of writes a second against 240,000 reads a second: the feed's whole job is to be cached.",
+      fail:"A stale feed is a wrong number, never a wrong sale: nothing in the buying path reads it to decide.",
+      doc:"§12.2, §12.6, §15.2" },
+    redis: { service:"Azure Managed Redis", tier:"Enterprise, memory-optimised, zone redundant, 3 shards",
+      role:["One hash tag per SKU: stock, holds zset, quantity hash, buyer key","The allocate, confirm and release scripts, each atomic","noeviction, AOF everysec, 70% memory alarm","Rebuilt from the ledger after any loss"],
+      scale:"8,000 script calls/s per SKU key is the design point, 60% of the measured ceiling; 95 MB of state for a whole drop.",
+      fail:"A lost counter pauses the sale and rebuilds in seconds; an evicted counter would be an oversell, which is why eviction is off.",
+      doc:"§8, §9, §10.5" },
+    sql: { service:"Azure SQL Database", tier:"Business Critical, 8 vCores, zone-redundant, geo-replica",
+      role:["The reservation ledger: state, expiry, payment reference, idempotency key","A filtered unique index enforces one live hold per buyer per SKU","Guarded transitions, so a confirm and an expiry cannot both win","The source of truth from which the counter is rebuilt"],
+      scale:"8,000 single-row inserts/s at peak against a ~12,000/s ceiling; 280 MB and 400,000 rows per drop.",
+      fail:"A ledger outage pauses selling, which is the correct answer: nothing is sold without a row.",
+      doc:"§7.1, §10.2, §13.4" },
+    psp: { service:"Payment provider", tier:"hosted fields · p95 1.8 s authorise · 2% decline · webhooks p95 4 s",
+      role:["Collects the card; we never see it and store no PAN","Authorises against a client-side idempotency key derived from the reservation","Calls the webhook with a signature over the raw body","A late webhook is expected, not exceptional: §10.7 owns it"],
+      scale:"~1,070 authorisations/s at peak, 2.3× the ten-minute average during the surge.",
+      fail:"A PSP outage keeps holds and loses checkouts: nothing is released early, because a hold is cheaper than a resold unit.",
+      doc:"§5.4, §10.7, §13.2" },
+    webhook: { service:"Payment webhook", tier:"Container Apps · 4–20 replicas",
+      role:["Verifies the signature over the raw body","Runs the confirm script: ZREM the hold, held −= qty, sold += qty","Updates the ledger HELD → PAID with the transaction id, guarded","Publishes the order event for fulfilment and email"],
+      scale:"Same order of magnitude as the PSP's calls, ~1,070/s peak, and idempotent at three levels.",
+      fail:"A duplicate delivery is a no-op at all three levels, which is what makes a 4 s p95 webhook survivable.",
+      doc:"§11.3, §10.7" },
+    sb: { service:"Service Bus", tier:"Premium, 8 messaging units, sessions per SKU",
+      role:["One scheduled message per hold, visible at expires_at","Order events for fulfilment and the confirmation email","Duplicate detection and sessions for per-SKU order","A missing expiry message is caught by the ledger reconciler"],
+      scale:"400,000 scheduled messages per drop and 8,000/s ingress at peak, one per accepted hold.",
+      fail:"A scheduling outage does not lose a hold: the reconciler reads ExpiresAt from the ledger, which is the record.",
+      doc:"§5.5, §11.2, §16.4" },
+    expiry: { service:"Expiry consumer", tier:"Container Apps · 4–16 replicas",
+      role:["Consumes a message at expires_at and releases the hold","ZREM's return value is the exactly-once guard","Moves HELD → EXPIRED only when the row is still HELD","Publishes back-in-stock so the second wave is announced"],
+      scale:"400,000 releases over ten minutes, ~667/s average and 12,000/s at the cliff without jitter.",
+      fail:"A replay or a racing sweeper releases nothing twice: the second caller sees ZREM return 0.",
+      doc:"§8.3, §11.2, §10.6" },
+    eh: { service:"Event Hubs", tier:"Standard, 8 partitions, partition key sku",
+      role:["Attempts, refusals, holds, confirmations and releases","Capture to Blob for replay","Feeds the sell-through curve and the drop's post-mortem"],
+      scale:"1 in 10 attempts sampled: 180 KB/s, ~15 GB/day during a heavy drop week.",
+      fail:"Telemetry loss is survivable; correctness never depends on the stream.",
+      doc:"§15.1, §16.1" },
+    adx: { service:"Azure Data Explorer", tier:"one small cluster per region",
+      role:["The sell-through curve against the plan, second by second","The queue's behaviour and the admission rate","Post-drop analysis: stranded units, late payments, discharge rate"],
+      scale:"30 days of drop curves is a few hundred GB: retention is a cost decision.",
+      fail:"An analytics outage costs the post-mortem, never a sale.",
+      doc:"§15.4" },
+    obs: { service:"Application Insights + Log Analytics", tier:"workspace-based, 90 days",
+      role:["One trace: POP → gateway → reservation → Redis → ledger → Service Bus → order","Metrics: allocation latency, sell-through, ledger delta, expiry backlog","Alerts: oversell (Sev0), drift, pause, queue behind"],
+      scale:"Reservations sampled 1 in 100, refusals and errors 100%.",
+      fail:"Ingestion cost is the surprise: sample the successes hard and keep the refusals complete.",
+      doc:"§15" },
+    kv: { service:"Key Vault", tier:"Standard, private endpoint",
+      role:["Ticket signing key, PSP webhook secret, Redis and SQL credentials","Two-key rotation: publish, wait 24 h, revoke","Nothing long-lived in an image or an environment variable"],
+      scale:"Cached in process for 60 s, never a call per request.",
+      fail:"A Key Vault outage must not stop the queue: last-known-good values are cached and the age is alerted.",
+      doc:"§11.4, §16.1" },
+    acr: { service:"Azure Container Registry", tier:"Standard, private endpoint",
+      role:["Immutable images tagged sha-<short>","Scanning gates a deploy","Pulled by managed identity"],
+      scale:"One registry; replication only for multi-region pulls.",
+      fail:"A registry outage never affects running revisions: deploys stop, the sale does not.",
+      doc:"§16.5" },
+    git: { service:"GitHub Actions", tier:"OIDC federated credential",
+      role:["Build, scan, push, migrate, deploy","The drop calendar: pre-scale at T−30, scale down at T+30","The rehearsal gate: zero oversell, zero stranded holds, before a revision ships"],
+      scale:"A release train that does not deploy between T−30 and T+30 minutes.",
+      fail:"A hotfix mid-drop needs a break-glass, and the runbook says what it costs.",
+      doc:"§16.3, §16.5" }
+  };
+
+  var EDGES = [
+    { id:"e-buyer-fd",     a:"buyer",    as:"r", b:"frontdoor", bs:"l", kind:"main" },
+    { id:"e-fd-page",      a:"frontdoor",as:"t", b:"page",      bs:"b", kind:"main" },
+    { id:"e-fd-apim",      a:"frontdoor",as:"r", b:"apim",      bs:"l", kind:"main" },
+    { id:"e-apim-reserve", a:"apim",     as:"r", b:"reserve",   bs:"l", kind:"main" },
+    { id:"e-apim-ticket",  a:"apim",     as:"b", b:"ticket",    bs:"t", kind:"main", label:"ticket" },
+    { id:"e-reserve-redis",a:"reserve",  as:"r", b:"redis",     bs:"l", kind:"data", label:"EVALSHA" },
+    { id:"e-redis-sql",    a:"redis",    as:"b", b:"sql",       bs:"t", kind:"data", label:"rebuild" },
+    { id:"e-reserve-sql",  a:"reserve",  as:"b", b:"sql",       bs:"t", kind:"data", label:"insert" },
+    { id:"e-reserve-sb",   a:"reserve",  as:"t", b:"sb",        bs:"t", kind:"async", label:"expiry @ T+10m",
+      mid:[[1015,215],[1630,215]] },
+    { id:"e-sb-expiry",    a:"sb",       as:"b", b:"expiry",    bs:"t", kind:"async", label:"at expires_at" },
+    { id:"e-expiry-eh",    a:"expiry",   as:"b", b:"eh",        bs:"t", kind:"async" },
+    { id:"e-eh-adx",       a:"eh",       as:"l", b:"adx",       bs:"r", kind:"side" },
+    { id:"e-expiry-redis", a:"expiry",   as:"l", b:"redis",     bs:"r", kind:"data" },
+    { id:"e-expiry-sql",   a:"expiry",   as:"l", b:"sql",       bs:"r", kind:"data" },
+    { id:"e-buyer-psp",    a:"buyer",    as:"t", b:"psp",       bs:"l", kind:"side", label:"checkout",
+      mid:[[145,215]] },
+    { id:"e-psp-webhook",  a:"psp",      as:"r", b:"webhook",   bs:"l", kind:"async", label:"webhook" },
+    { id:"e-webhook-redis",a:"webhook",  as:"b", b:"redis",     bs:"t", kind:"data", label:"confirm" },
+    { id:"e-webhook-sql",  a:"webhook",  as:"r", b:"sql",       bs:"r", kind:"data",
+      mid:[[1470,135],[1470,595]] },
+    { id:"e-webhook-sb",   a:"webhook",  as:"r", b:"sb",        bs:"t", kind:"async", label:"order",
+      mid:[[1470,135],[1630,135]] },
+    { id:"e-feed-redis",   a:"feed",     as:"r", b:"redis",     bs:"b", kind:"side", label:"remaining",
+      mid:[[1170,605],[1170,440]] },
+    { id:"e-feed-frontdoor",a:"feed",    as:"l", b:"frontdoor", bs:"b", kind:"side", label:"sold out",
+      mid:[[560,605],[560,460]] },
+    { id:"e-kv-obs",       a:"kv",       as:"t", b:"obs",       bs:"b", kind:"side" },
+    { id:"e-git-acr",      a:"git",      as:"l", b:"acr",       bs:"r", kind:"side", label:"deploy" },
+    { id:"e-acr-obs",      a:"acr",      as:"l", b:"obs",       bs:"b", kind:"side",
+      mid:[[275,795],[275,645]] },
+    { id:"e-obs-reserve",  a:"obs",      as:"r", b:"reserve",   bs:"b", kind:"side", label:"traces",
+      mid:[[280,580],[280,480],[1030,480]] }
+  ];
+
+  var SCENARIOS = [
+    { name:"Page read at T−5 s", icon:"1",
+    summary:"Forty thousand page reads a second, and the origin sees eight hundred.",
+    steps:[
+      { title:"A buyer opens the drop page", lat:0, nodes:["buyer","frontdoor"], edges:["e-buyer-fd"],
+        text:"1.2M buyers arrive in the last seconds before the announced time. Each opens the page twice, which is 40,000 page reads a second at the peak.",
+        state:"—", risk:"—" },
+      { title:"Front Door serves the page from the POP", lat:8, nodes:["frontdoor","page"], edges:["e-fd-page@rev"],
+        text:"The page is static HTML from Blob, versioned by URL, cached at every POP. 98% of reads never reach our origin — 96 Gbps of egress that no code of ours touches.",
+        state:"POP cache", risk:"A cache-busting query string turns the drop's biggest traffic into an origin outage" },
+      { title:"The stock number comes from a 1 s cache", lat:1, nodes:["frontdoor","feed"], edges:["e-feed-frontdoor@rev"],
+        text:"The page polls the stock endpoint every 5 seconds, so 1.2M buyers are 240,000 reads a second — over 200 keys, behind a 1-second cache, which the origin sees a few hundred times a second.",
+        state:"stock 38,412", risk:"An uncached exact count is the drop's most expensive number, and nobody acts on it" },
+      { title:"The countdown is local", lat:0, nodes:["buyer"], edges:[],
+        text:"The page already knows the announced time, so the countdown is a browser timer: zero requests, zero state, and nothing to stampede at T+0.",
+        state:"—", risk:"A countdown driven by polling would be the first spike, before the sale even opens" },
+      { title:"The origin is idle until the button", lat:0, nodes:["obs"], edges:[],
+        text:"800 page reads a second and a few hundred stock reads: the most visible moment of the drop is the quietest for the reservation path. That is the point of the edge.",
+        state:"—", risk:"—" }
+    ]},
+
+    { name:"The queue is a clock", icon:"2",
+    summary:"Fifteen thousand attempts a second, and not one of them polls.",
+    steps:[
+      { title:"A buyer presses Buy", lat:0, nodes:["buyer","frontdoor"], edges:["e-buyer-fd"],
+        text:"At T+0 the button becomes live for 1.2M browsers at once. The click does not call the reservation API: it asks the queue for a time.",
+        state:"—", risk:"A page that sells directly at the button is 1.2M requests in one second" },
+      { title:"The queue page is served from cache", lat:1, nodes:["frontdoor","page"], edges:["e-fd-page@rev"],
+        text:"The waiting page is the same static artefact for everyone, cached at the POP, and it renders even when every service behind it is paused.",
+        state:"POP cache", risk:"A queue page rendered by the reservation service is an error page during an incident" },
+      { title:"One INCR, and a signed time", lat:1, nodes:["apim","ticket"], edges:["e-apim-ticket"],
+        text:"The issuer takes seq = INCR drop:{drop}:seq, computes not_before = start + seq / admission_rate, and signs the claims. 20,000 tickets a second is one counter, sharded freely.",
+        state:"ticket", risk:"A per-waiter row and a poll per second is 1.2M reads doing nothing" },
+      { title:"The browser waits on a local clock", lat:0, nodes:["buyer"], edges:[],
+        text:"The ticket says 17:00:42.812, and the page counts down to it. There is no connection, no heartbeat and no server-side queue position to keep warm for a million people.",
+        state:"not_before", risk:"A long-polling queue at 1.2M is a connection and memory problem, paid for nothing" },
+      { title:"A late ticket still works", lat:0, nodes:["ticket"], edges:[],
+        text:"A phone that slept through its slot has 15 minutes of grace: the ticket verifies, and the buyer gets whatever stock remains. The honest answer is 'sold out', not 'your turn passed'.",
+        state:"grace 15 min", risk:"A ticket valid for seconds turns a slow phone into a lost customer" }
+    ]},
+
+    { name:"Reserve a unit (atomic)", icon:"3",
+    summary:"Five effects, one of them atomic, and a ledger row before the buyer is told.",
+    steps:[
+      { title:"The ticket is verified at the gateway", lat:2, nodes:["buyer","frontdoor","apim"], edges:["e-buyer-fd","e-fd-apim"],
+        text:"APIM validates the JWT and derives the buyer from sub, verifies the ticket's signature, drop, region and not_before, and spends the per-buyer courtesy quota of 30 attempts a minute.",
+        state:"identity ok", risk:"A retry loop without the per-buyer quota is the platform's own spike" },
+      { title:"One EVALSHA on {hero-17}", lat:2, nodes:["apim","reserve","redis"], edges:["e-apim-reserve","e-reserve-redis"],
+        text:"The reserve API sends one script call: the buyer key (idempotency and the 2-unit cap), total − sold − held ≥ 1, held += 1, the hold into the zset, the buyer key with a TTL. One slot, one round trip, p99 1.5 ms.",
+        state:"held 728", risk:"A read-then-write outside the script races two buyers into one unit" },
+      { title:"The ledger row, synchronously", lat:4, nodes:["reserve","sql"], edges:["e-reserve-sql"],
+        text:"One insert: reservation id, sku, buyer, qty, HELD, expires_at, the payment idempotency key. The filtered unique index refuses a second live hold for the same buyer and SKU.",
+        state:"row HELD", risk:"An asynchronous ledger means a hold a crash erases, and a hold is a promise to take money" },
+      { title:"The expiry message is scheduled", lat:1, nodes:["reserve","sb"], edges:["e-reserve-sb"],
+        text:"A Service Bus message with a scheduled visibility time of expires_at: ten minutes, jittered by up to 40 seconds from the buyer's hash. It is what makes the release path a queue consumer instead of a scan.",
+        state:"T+10 min", risk:"A per-second table scan for 400,000 holds is a self-inflicted workload" },
+      { title:"201 with a hold the buyer can see", lat:1, nodes:["reserve","apim","frontdoor","buyer"], edges:["e-apim-reserve@rev","e-fd-apim@rev","e-buyer-fd@rev"],
+        text:"{reservationId, expiresAt, remaining, idempotent:false}. Total added latency ≈ 10 ms in-region. A retry with the same Idempotency-Key returns the same reservation, not a second unit.",
+        state:"201", risk:"A timeout that allocated but replied nowhere is why the id is derived on the client" }
+    ]},
+
+    { name:"Pay and confirm", icon:"4",
+    summary:"The card is the PSP's; the confirmation is a script, the ledger and a guarded update.",
+    steps:[
+      { title:"Checkout at the PSP", lat:0, nodes:["buyer","psp"], edges:["e-buyer-psp"],
+        text:"The buyer is sent to the PSP's hosted fields with the reservation id in the metadata. We never see a card number, so PCI scope is a few identifiers and a signature.",
+        state:"—", risk:"Card fields of our own turn a drop into a compliance programme" },
+      { title:"Authorise: p95 1.8 s, 2% decline", lat:1800, nodes:["psp"], edges:[],
+        text:"This is the slowest hop in the whole design, and it is why the hold is ten minutes rather than one. A decline is a checkout problem, not a stock problem: the hold stays until it expires.",
+        state:"authorised", risk:"A short hold expires honest buyers mid-card-entry, and 30% of units come back" },
+      { title:"The signed webhook arrives", lat:2500, nodes:["psp","webhook"], edges:["e-psp-webhook"],
+        text:"p95 4 s after the authorisation, and it may arrive twice or an hour late. The handler verifies the signature over the raw body and looks the reservation up by its payment reference.",
+        state:"verified", risk:"A signature over parsed JSON passes a re-serialised forgery" },
+      { title:"Confirm is a script", lat:2, nodes:["webhook","redis"], edges:["e-webhook-redis"],
+        text:"ZREM the hold, held −= qty, sold += qty, and release the buyer key so a second unit can be bought later. A second delivery finds ZREM returning 0 and changes nothing.",
+        state:"sold 11,089", risk:"Two webhooks without the guard count one sale twice, which is oversell's mirror image" },
+      { title:"The ledger moves HELD → PAID", lat:4, nodes:["webhook","sql"], edges:["e-webhook-sql"],
+        text:"A guarded update: WHERE state = 'HELD'. An expiry that won the race leaves zero rows updated, the confirm returns 'gone', and §10.7 decides what the customer is told.",
+        state:"row PAID", risk:"An unguarded update turns a late payment into a paid order with no unit" },
+      { title:"Order event, and the buyer's email", lat:2, nodes:["webhook","sb"], edges:["e-webhook-sb"],
+        text:"An order event goes to Service Bus for fulfilment and the confirmation email, keyed by reservation id so a redelivery is a no-op. The unit is now sold, and the count can only go down by a deliberate return.",
+        state:"order", risk:"—" }
+    ]},
+
+    { name:"The hold expires", icon:"5",
+    summary:"Nothing polls a ten-minute timer, and the release happens exactly once.",
+    steps:[
+      { title:"A scheduled message becomes visible", lat:0, nodes:["sb","expiry"], edges:["e-sb-expiry"],
+        text:"At expires_at the message appears on the queue. The timer lived in the queue, not in a row scanned once a second for 400,000 holds.",
+        state:"visible", risk:"A scan is O(holds) a second, exactly when holds are at their maximum" },
+      { title:"The ZREM guard: exactly once", lat:2, nodes:["expiry","redis"], edges:["e-expiry-redis"],
+        text:"ZREM returns 1 for the one caller that removed the hold and 0 for everybody else. A retried message, a racing sweeper and an operator's manual release all become no-ops in one command.",
+        state:"held −= 1", risk:"Without the guard, a retry returns a unit twice and the SKU's held count goes negative" },
+      { title:"The ledger follows, guarded", lat:3, nodes:["expiry","sql"], edges:["e-expiry-sql"],
+        text:"UPDATE … SET state = 'EXPIRED' WHERE state = 'HELD' and it affects one row — or zero, because the payment won the race. Neither path needs to know about the other.",
+        state:"row EXPIRED", risk:"A release that runs after a confirmation cancels a paid order" },
+      { title:"Back in stock reaches the crowd", lat:1, nodes:["feed","frontdoor"], edges:["e-feed-frontdoor"],
+        text:"The feed publishes the new remainder and flips the state; the edge's 1 s cache carries it to 1.2M pages without a refresh storm. At T+10 this is the second wave, 120,000 units.",
+        state:"in stock", risk:"A silent release makes a restock invisible to everyone who was told sold out" },
+      { title:"The buyer is told, and not charged", lat:0, nodes:["buyer"], edges:[],
+        text:"An abandoned hold ends with a clear message and no charge. The cheapest support ticket in the design is the one that never needs to be opened.",
+        state:"—", risk:"—" }
+    ]},
+
+    { name:"Sold out, honestly", icon:"6",
+    summary:"Closing the sale is one flag, and the crowd is dismissed at the edge.",
+    steps:[
+      { title:"The last unit is held", lat:1, nodes:["redis"], edges:[],
+        text:"total − sold − held reaches 0. From here on the correct answer is a refusal, and the design's job is to deliver it without a script call.",
+        state:"remaining 0", risk:"Continuing to call the script for a known-closed SKU is 15,000 calls a second for nothing" },
+      { title:"The state flag closes", lat:0, nodes:["reserve","redis"], edges:["e-reserve-redis"],
+        text:"One write sets meta.state = sold_out. Allocations now return 409 sold_out before Redis, the ticket issuer stops issuing, and the feed publishes the new state.",
+        state:"sold_out", risk:"—" },
+      { title:"The ticket endpoint stops", lat:0, nodes:["ticket","apim"], edges:["e-apim-ticket@rev"],
+        text:"A buyer who has not yet asked for a ticket is told the drop is finished instead of being given a time to wait for. Nobody counts down to a refusal.",
+        state:"queue closed", risk:"Handing out tickets after the stock is gone manufactures the crowd that abuses support" },
+      { title:"The cached read flips in a second", lat:1, nodes:["feed","frontdoor"], edges:["e-feed-frontdoor"],
+        text:"The stock cache turns over within 1 s, so 1.2M pages show sold out on their next poll — 240,000 reads a second at the edge and a few hundred at the origin.",
+        state:"sold_out", risk:"An uncached flag means the refusal itself is the load" },
+      { title:"Refusals cost nothing past the edge", lat:0, nodes:["buyer","frontdoor","obs"], edges:["e-buyer-fd"],
+        text:"15,000 refusals a second are answered at the edge with X-Stock-State and a 409 body; the reservation API sees none of them. The sale ends without a spike.",
+        state:"—", risk:"A 409 that reaches the origin is the design's most expensive refusal" }
+    ]},
+
+    { name:"6.25 seconds: the burst", icon:"7",
+    summary:"The entire hot-key event is one SKU, one key, one core.",
+    steps:[
+      { title:"15,000 attempts a second arrive", lat:0, nodes:["buyer"], edges:[],
+        text:"1.2M buyers, 900,000 attempts in the first minute. Against 50,000 units this is not a capacity question, it is a queueing question with a known end.",
+        state:"—", risk:"—" },
+      { title:"Admitted at 8,000 a second", lat:0, nodes:["ticket","apim","reserve"], edges:["e-apim-ticket","e-apim-reserve"],
+        text:"The admission rate is the measured ceiling of one script call on one key at 60% of the core: 8,000 a second. Above it, the answer is a time, not a timeout.",
+        state:"8,000/s", risk:"Admitting at 15,000/s makes every buyer slower and some of them 504" },
+      { title:"Seven thousand a second queue", lat:0, nodes:["ticket"], edges:[],
+        text:"The remainder is given not_before times and waits locally. The queue grows at 7,000 a second while stock remains, and it is designed to never be needed for more than a few minutes.",
+        state:"queue +7,000/s", risk:"An unbounded queue is a 40-minute wait for a sold-out SKU" },
+      { title:"The hero SKU is gone in 6.25 s", lat:0, nodes:["redis"], edges:[],
+        text:"50,000 units at 8,000 a second. Every autoscaler in Azure would still be deciding: the capacity was on the calendar at T−30, not in a metric at T+0.",
+        state:"sold out", risk:"Letting autoscale find the peak means the peak happens before the capacity" },
+      { title:"8,000 ledger inserts a second", lat:0, nodes:["sql"], edges:[],
+        text:"70% of the database's 12,000 insert ceiling, against a 667/s average over ten minutes. This is the tightest number in the design, and it is why the drop is a rehearsed calendar event.",
+        state:"70% busy", risk:"An unplanned viral moment gets the degradation ladder instead, not a hope" }
+    ]},
+
+    { name:"The T+10 cliff", icon:"8",
+    summary:"The design's second spike is caused by its own hold TTL.",
+    steps:[
+      { title:"120,000 units return at once", lat:0, nodes:["expiry","redis"], edges:["e-expiry-redis"],
+        text:"30% of holds are abandoned, so at T+10:00 the abandoned units come back. Released as they expire, that is 12,000 units a second for ten seconds — the cliff.",
+        state:"held −= 120k", risk:"A cliff at the expiry second is a second drop with none of the preparation" },
+      { title:"Jitter spreads it over 40 seconds", lat:0, nodes:["ticket","reserve"], edges:["e-reserve-sb"],
+        text:"The old hold TTL was ten minutes ± a jitter of up to 40 seconds from the buyer's hash, so the release is a plateau. The jitter is chosen at allocation, not at release, so nobody can choose a slot count.",
+        state:"plateau", risk:"A uniform TTL is a synchronised release, which is a synchronised crowd" },
+      { title:"Admission reopens early and ordered", lat:0, nodes:["apim","reserve"], edges:["e-apim-reserve"],
+        text:"Ten seconds before the wave, admission reopens at a rate derived from what is about to return, and the queue's tickets point at the new time. The crowd arrives in an order, not a stampede.",
+        state:"re-open", risk:"Reopening on the first release is a stampede for stock that has not arrived yet" },
+      { title:"The announcement, not a refresh loop", lat:1, nodes:["feed","frontdoor"], edges:["e-feed-frontdoor"],
+        text:"The feed publishes next_restock_at, the page shows it, and the app notifies the buyers whose holds expired. A published time removes the refresh loop that would otherwise create the spike.",
+        state:"in stock at 17:20", risk:"An unannounced restock is a random 1.2M-page refresh storm" },
+      { title:"The second wave is the same size", lat:0, nodes:["buyer"], edges:[],
+        text:"120,000 units are 30% of the drop, so the second wave is a drop of its own. It is planned, admitted and pre-scaled like the first, from the same calendar.",
+        state:"—", risk:"Treating T+10 as an epilogue is how the second wave becomes the incident" }
+    ]},
+
+    { name:"Redis failover mid-drop", icon:"9",
+    summary:"Pause, rebuild from the ledger, resume: correct beats fast.",
+    steps:[
+      { title:"The primary is promoted", lat:3000, nodes:["redis"], edges:[],
+        text:"A zone loss promotes the replica and replays the AOF, so the counter is a second behind reality at worst, and some holds exist only in the ledger.",
+        state:"promoting", risk:"—" },
+      { title:"Sales pause before anything else", lat:0, nodes:["reserve","redis"], edges:["e-reserve-redis"],
+        text:"The breaker opens, meta.state = paused on the affected SKUs, and the ticket issuer stops admitting. A buyer sees 'we are holding your place', which is not an error and cannot oversell.",
+        state:"paused", risk:"Allocating from an incomplete counter is the one way this design can oversell" },
+      { title:"Rebuild from the ledger", lat:3000, nodes:["redis","sql"], edges:["e-redis-sql@rev"],
+        text:"total from the stock movements, sold from PAID rows, held from unexpired HELD rows: 400,000 rows, a few seconds, exact. The rebuild never recomputes remaining from a cached number.",
+        state:"rebuilding", risk:"A rebuild from a stale total mints stock that was already sold" },
+      { title:"Resume as a ramp", lat:0, nodes:["apim","reserve"], edges:["e-apim-reserve"],
+        text:"2,000 a second for 30 seconds, then up to the planned rate while confirm and release catch up. The first minute after a recovery is when a backlog arrives all at once.",
+        state:"ramping", risk:"An instant full-rate resume is a second outage caused by the recovery" },
+      { title:"The delta alert must read zero", lat:0, nodes:["obs"], edges:[],
+        text:"ledger_counter_delta ≠ 0 for 30 seconds is a Sev1: in this design a difference of one unit is a bug, not noise. The pause costs seconds; an oversell costs the drop.",
+        state:"delta 0", risk:"A drift nobody alerts on is an oversell discovered by a customer" }
+    ]},
+
+    { name:"Scalpers at T+0", icon:"10",
+    summary:"What works, what only raises the cost, and what is a product decision.",
+    steps:[
+      { title:"A botnet arrives with the crowd", lat:0, nodes:["buyer","frontdoor"], edges:["e-buyer-fd"],
+        text:"50,000 addresses, headless browsers, real cards. They are not a code bug: they are buyers with better infrastructure than the honest crowd.",
+        state:"—", risk:"—" },
+      { title:"WAF and per-ASN aggregation", lat:1, nodes:["frontdoor"], edges:[],
+        text:"Managed bot rules and per-IP rate rules stop the crude half at the POP, and per-ASN aggregation catches rotating addresses. Honest buyers behind a shared NAT pay for the aggressive version.",
+        state:"WAF block", risk:"A blocked ASN is a blocked office: block rate per ASN is alerted, not just counted" },
+      { title:"Thirty attempts a minute per buyer", lat:0, nodes:["apim","reserve"], edges:["e-apim-reserve"],
+        text:"The courtesy quota at the door stops a farm from turning one identity into 1,000 attempts, and it is deliberately 15× what a human needs. It shapes the traffic; it does not decide fairness.",
+        state:"30/min", risk:"A quota tight enough to stop a scalper also stops a buyer with a slow connection" },
+      { title:"Attestation and card velocity", lat:0, nodes:["buyer","psp"], edges:["e-buyer-psp"],
+        text:"A ticket that requires device attestation removes emulators, and a per-card and per-address cap removes account farms. Both cost honest users something, and both raise the scalper's cost rather than removing it.",
+        state:"attested", risk:"A challenge at the door at 15,000/s is itself a load problem and a conversion problem" },
+      { title:"The honest sentence in the design", lat:0, nodes:["obs"], edges:[],
+        text:"No combination stops a determined, well-capitalised scalper. What the design can do is make bulk buying cost more than the margin, and make resale require a transfer the product deliberately makes hard.",
+        state:"—", risk:"Claiming bot protection solves scalping is a product claim, not an engineering one" }
+    ]},
+
+    { name:"Restock, behind two people", icon:"11",
+    summary:"The one write that creates units, and why it is boring on purpose.",
+    steps:[
+      { title:"An operator asks for 5,000 more", lat:0, nodes:["git","obs"], edges:["e-git-acr"],
+        text:"A restock is a deliberate, rare, high-consequence write: it appears in the drop's plan, not in a console somebody finds during an incident.",
+        state:"request", risk:"A restock button is a way to fix a mistake by creating stock" },
+      { title:"Maker-checker at the gateway", lat:1, nodes:["apim","reserve"], edges:["e-apim-reserve"],
+        text:"The request carries a reason and a second identity's approval, verified by APIM against the operator role. One person cannot add units to a drop.",
+        state:"approved", risk:"A single-identity restock is a fraud opportunity with an audit trail that looks fine" },
+      { title:"One script adds exactly the delta", lat:2, nodes:["reserve","redis"], edges:["e-reserve-redis"],
+        text:"HINCRBY total +5,000, and it returns the new remainder. Exactly the delta, no rounding up, and the invariant is untouched because total grew before any held was affected.",
+        state:"total 55,000", risk:"Writing total outside the script races with a concurrent allocation" },
+      { title:"The audit row, append only", lat:3, nodes:["sql"], edges:["e-reserve-sql"],
+        text:"A StockMovements row with the delta, the reason, both identities and the ticket. The counter's total is always recomputable as the sum of movements, so a suspicious restock is a query.",
+        state:"audited", risk:"A direct counter edit leaves no record and no way to reconcile a rebuild" },
+      { title:"The crowd learns in one second", lat:1, nodes:["feed","frontdoor"], edges:["e-feed-frontdoor"],
+        text:"The feed publishes the new remainder and the page's cached read turns over within a second, so 1.2M waiting buyers see it without a refresh storm. Then the queue resumes at the planned rate.",
+        state:"back in stock", risk:"A silent restock is invisible to exactly the people who were waiting" }
+    ]}
+  ];
+
+  var NODE_MAP = {};
+  NODES.forEach(function(n){ NODE_MAP[n.id] = n; });
+
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("canvas");
+  var edgesLayer = document.getElementById("edges");
+  var nodesLayer = document.getElementById("nodes");
+  var world = document.getElementById("world");
+
+  var state = { scenario:0, step:0, playing:false, timer:null, selected:null, idle:true };
+  var view = { x:0, y:0, k:1 };
+
+  function el(name, attrs){
+    var e = document.createElementNS(SVGNS, name);
+    if(attrs){ for(var k in attrs){ e.setAttribute(k, attrs[k]); } }
+    return e;
+  }
+
+  function anchor(n, side){
+    if(side === "l") return [n.x, n.y + n.h/2];
+    if(side === "t") return [n.x + n.w/2, n.y];
+    if(side === "b") return [n.x + n.w/2, n.y + n.h];
+    return [n.x + n.w, n.y + n.h/2];
+  }
+
+  function edgePoints(e){
+    var a = NODE_MAP[e.a], b = NODE_MAP[e.b];
+    var pts = [anchor(a, e.as)];
+    if(e.mid){ e.mid.forEach(function(p){ pts.push(p); }); }
+    pts.push(anchor(b, e.bs));
+    return pts;
+  }
+
+  function edgePathD(pts){
+    return "M " + pts.map(function(p){ return p[0] + " " + p[1]; }).join(" L ");
+  }
+
+  function build(){
+    EDGES.forEach(function(e){
+      var pts = edgePoints(e);
+      var p = el("path", { d: edgePathD(pts), "class": "edge k-" + e.kind, "data-edge": e.id,
+        "marker-end": "url(#arw-dim)" });
+      edgesLayer.appendChild(p);
+      if(e.label){
+        var mid = pts[Math.floor(pts.length/2)];
+        var t = el("text", { x: mid[0] + 4, y: mid[1] - 6, "class": "edgeLabel" });
+        t.textContent = e.label;
+        edgesLayer.appendChild(t);
+      }
+    });
+
+    NODES.forEach(function(n){
+      var g = el("g", { "class": "node k-" + n.kind, "data-id": n.id,
+        transform: "translate(" + n.x + "," + n.y + ")" });
+      g.appendChild(el("rect", { width: n.w, height: n.h, rx: 12, ry: 12 }));
+
+      var titleLines = n.title || [];
+      var subLines = n.sub || [];
+      var totalH = titleLines.length * 16 + (subLines.length ? subLines.length * 13 + 6 : 0);
+      var y = n.h / 2 - totalH / 2 + 11;
+
+      titleLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 16 });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+      y += titleLines.length * 16 + 6;
+      subLines.forEach(function(line, i){
+        var t = el("text", { x: n.w / 2, y: y + i * 13, "class": "sub" });
+        t.textContent = line;
+        g.appendChild(t);
+      });
+
+      g.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        state.selected = n.id;
+        render();
+      });
+      nodesLayer.appendChild(g);
+    });
+  }
+
+  function applyView(){
+    world.setAttribute("transform", "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
+  }
+
+  function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+
+  function render(){
+    var sc = SCENARIOS[state.scenario];
+    var st = sc.steps[state.step];
+    var activeNodes = {};
+    (st.nodes || []).forEach(function(id){ activeNodes[id] = true; });
+    var activeEdges = {};
+    var reversed = {};
+    (st.edges || []).forEach(function(id){
+      var parts = id.split("@");
+      activeEdges[parts[0]] = true;
+      if(parts[1] === "rev") reversed[parts[0]] = true;
+    });
+
+    NODES.forEach(function(n){
+      var g = nodesLayer.querySelector('[data-id="' + n.id + '"]');
+      if(!g) return;
+      var isOn = !!activeNodes[n.id];
+      var cls = "node k-" + n.kind;
+      if(state.idle){ /* overview */ }
+      else if(isOn) cls += " on";
+      else cls += " dim";
+      if(state.selected === n.id) cls += " sel";
+      g.setAttribute("class", cls);
+    });
+
+    EDGES.forEach(function(e){
+      var p = edgesLayer.querySelector('[data-edge="' + e.id + '"]');
+      if(!p) return;
+      var cls = "edge k-" + e.kind;
+      var on = !!activeEdges[e.id];
+      if(state.idle){
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      } else if(on){
+        cls += " on";
+        if(reversed[e.id]) cls += " rev";
+        p.setAttribute("marker-end", "url(#arw-on)");
+      } else {
+        cls += " off";
+        p.setAttribute("marker-end", "url(#arw-dim)");
+      }
+      p.setAttribute("class", cls);
+    });
+
+    renderPanel(sc, st);
+    renderBudget(sc);
+    renderResource();
+  }
+
+  function renderPanel(sc, st){
+    var cumulative = 0;
+    for(var i = 0; i <= state.step; i++){ cumulative += sc.steps[i].lat; }
+
+    document.getElementById("scEyebrow").textContent = "Scenario " + (state.scenario + 1) + " of " + SCENARIOS.length;
+    document.getElementById("scTitle").textContent = sc.name;
+    document.getElementById("scSummary").textContent = sc.summary;
+    document.getElementById("stepIndex").textContent = "Step " + (state.step + 1) + " of " + sc.steps.length;
+    document.getElementById("stepCum").textContent = (cumulative ? fmtLat(cumulative) + " so far" : "start");
+    document.getElementById("stepTitle").textContent = st.title;
+    document.getElementById("stepText").textContent = st.text;
+    document.getElementById("counter").textContent = (state.step + 1) + " / " + sc.steps.length;
+
+    var chips = [];
+    chips.push('<span class="chip">+<b>' + fmtLat(st.lat) + '</b></span>');
+    chips.push('<span class="chip">cumulative <b>' + fmtLat(cumulative) + '</b></span>');
+    if(st.state){ chips.push('<span class="chip">state <b>' + esc(st.state) + '</b></span>'); }
+    document.getElementById("chips").innerHTML = chips.join("");
+
+    var kv = [];
+    kv.push("<dt>Nodes</dt><dd>" + esc((st.nodes || []).length ? (st.nodes || []).map(nameOf).join(", ") : "none") + "</dd>");
+    if(st.risk && st.risk !== "—"){
+      kv.push('<dt>Risk</dt><dd style="color:#ffb3b3">' + esc(st.risk) + "</dd>");
+    } else {
+      kv.push("<dt>Risk</dt><dd>none on this hop</dd>");
+    }
+    document.getElementById("kv").innerHTML = kv.join("");
+  }
+
+  function nameOf(id){
+    var n = NODE_MAP[id];
+    return n ? n.title.join(" ") : id;
+  }
+
+  function esc(s){
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function fmtLat(n){
+    if(n >= 1000) return (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + " s";
+    return n + " ms";
+  }
+
+  function renderBudget(sc){
+    var max = 0;
+    sc.steps.forEach(function(s){ max = Math.max(max, s.lat); });
+    if(max === 0) max = 1;
+    var rows = sc.steps.map(function(s, i){
+      var w = Math.max(2, Math.round(s.lat / max * 100));
+      return '<div class="bar' + (i === state.step ? " cur" : "") + '">' +
+        "<span>" + (i + 1) + "</span>" +
+        '<span class="track"><span class="fill" style="width:' + w + '%"></span></span>' +
+        '<span class="v">' + fmtLat(s.lat) + "</span></div>";
+    });
+    document.getElementById("budget").innerHTML = rows.join("");
+  }
+
+  function renderResource(){
+    var card = document.getElementById("resourceCard");
+    if(!state.selected){
+      card.innerHTML = "<h3>Resource</h3><p class=\"muted\">Click any node in the diagram to inspect the Azure service behind it.</p>";
+      return;
+    }
+    var n = NODE_MAP[state.selected];
+    var info = INFO[state.selected];
+    var html = ["<h3>" + esc(n.title.join(" ")) + "</h3>"];
+    html.push('<div class="eyebrow">' + esc(info.service) + "</div>");
+    html.push('<p class="muted" style="margin-bottom:8px">' + esc(info.tier) + "</p>");
+    html.push('<dl class="kv" style="grid-template-columns:60px 1fr">');
+    html.push("<dt>Role</dt><dd>" + info.role.map(esc).join("<br>") + "</dd>");
+    html.push("<dt>Scale</dt><dd>" + esc(info.scale) + "</dd>");
+    html.push("<dt>Failure</dt><dd>" + esc(info.fail) + "</dd>");
+    html.push("<dt>Design</dt><dd><code>" + esc(info.doc) + "</code> in system-design.md</dd>");
+    html.push("</dl>");
+    card.innerHTML = html.join("");
+  }
+
+  function setStep(i){
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    state.step = clamp(i, 0, sc.steps.length - 1);
+    if(state.step === sc.steps.length - 1){ stopPlaying(); }
+    render();
+  }
+
+  function setScenario(i){
+    stopPlaying();
+    state.idle = false;
+    state.scenario = i;
+    state.step = 0;
+    renderScenarios();
+    render();
+  }
+
+  function renderScenarios(){
+    var list = document.getElementById("scenList");
+    list.innerHTML = SCENARIOS.map(function(s, i){
+      return '<button class="scen' + (i === state.scenario ? " active" : "") + '" data-scen="' + i + '">' +
+        "<b>" + (i + 1) + ". " + esc(s.name) + "</b><i>" +
+        esc(s.steps.length + " steps · " + s.steps.reduce(function(a, x){ return a + x.lat; }, 0) + " ms added") +
+        "</i></button>";
+    }).join("");
+    Array.prototype.forEach.call(list.querySelectorAll(".scen"), function(btn){
+      btn.addEventListener("click", function(){ setScenario(parseInt(btn.getAttribute("data-scen"), 10)); });
+    });
+  }
+
+  function play(){
+    if(state.playing){ stopPlaying(); return; }
+    var sc = SCENARIOS[state.scenario];
+    state.idle = false;
+    if(state.step >= sc.steps.length - 1) state.step = 0;
+    render();
+    state.playing = true;
+    document.getElementById("play").textContent = "Pause";
+    state.timer = setInterval(function(){
+      var s = SCENARIOS[state.scenario];
+      if(state.step >= s.steps.length - 1){ stopPlaying(); return; }
+      state.step += 1;
+      render();
+    }, 2100);
+  }
+
+  function stopPlaying(){
+    state.playing = false;
+    document.getElementById("play").textContent = "Play";
+    if(state.timer){ clearInterval(state.timer); state.timer = null; }
+  }
+
+  function updateWhatIf(){
+    var rps = parseInt(document.getElementById("rps").value, 10);
+    var ceiling = 8000;
+    var admitted = Math.min(rps, ceiling);
+    var queue = Math.max(0, rps - ceiling);
+    var sellout = 50000 / admitted;
+    var sql = admitted;
+    var redis = admitted + Math.round(admitted * 0.14);
+    var pods = Math.max(8, Math.ceil(admitted / 300));
+    var cost = Math.round(13600 * (0.55 + 0.45 * Math.min(1, rps / 15000)));
+
+    document.getElementById("rpsOut").textContent = fmt(rps);
+    document.getElementById("admitOut").textContent = fmt(admitted) + "/s";
+    document.getElementById("queueOut").textContent = queue ? "+" + fmt(queue) + "/s" : "none";
+    document.getElementById("selloutOut").textContent = sellout.toFixed(sellout < 10 ? 2 : 1) + " s";
+    document.getElementById("sqlOut").textContent = fmt(sql) + " (" + Math.round(sql / 12000 * 100) + "%)";
+    document.getElementById("redisOut").textContent = fmt(redis);
+    document.getElementById("podOut").textContent = pods;
+    document.getElementById("costOut").textContent = "≈ $" + (cost / 1000).toFixed(1) + "k / month";
+  }
+
+  function fmt(n){
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  var drag = null;
+  var moved = 0;
+
+  svg.addEventListener("pointerdown", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    moved = 0;
+    if(svg.setPointerCapture){ try { svg.setPointerCapture(e.pointerId); } catch(err){} }
+  });
+
+  svg.addEventListener("pointermove", function(e){
+    if(!drag) return;
+    var dx = e.clientX - drag.x;
+    var dy = e.clientY - drag.y;
+    moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+    view.x = drag.vx + dx * (1820 / svg.clientWidth);
+    view.y = drag.vy + dy * (960 / svg.clientHeight);
+    applyView();
+  });
+
+  function endDrag(){ drag = null; }
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("pointerleave", endDrag);
+
+  function svgPoint(e){
+    var p = svg.createSVGPoint();
+    p.x = e.clientX; p.y = e.clientY;
+    var m = svg.getScreenCTM();
+    if(!m) return { x: 910, y: 480 };
+    var q = p.matrixTransform(m.inverse());
+    return { x: q.x, y: q.y };
+  }
+
+  svg.addEventListener("wheel", function(e){
+    e.preventDefault();
+    var pt = svgPoint(e);
+    var f = Math.exp(-e.deltaY * 0.0016);
+    zoomAt(pt.x, pt.y, f);
+  }, { passive: false });
+
+  function zoomAt(ax, ay, f){
+    var k = clamp(view.k * f, 0.45, 2.6);
+    f = k / view.k;
+    view.x = ax - f * (ax - view.x);
+    view.y = ay - f * (ay - view.y);
+    view.k = k;
+    applyView();
+  }
+
+  document.getElementById("zin").addEventListener("click", function(){ zoomAt(910, 480, 1.2); });
+  document.getElementById("zout").addEventListener("click", function(){ zoomAt(910, 480, 1 / 1.2); });
+  document.getElementById("fit").addEventListener("click", function(){
+    view = { x:0, y:0, k:1 }; applyView();
+  });
+
+  document.getElementById("next").addEventListener("click", function(){ stopPlaying(); setStep(state.step + 1); });
+  document.getElementById("prev").addEventListener("click", function(){ stopPlaying(); setStep(state.step - 1); });
+  document.getElementById("restart").addEventListener("click", function(){ stopPlaying(); setStep(0); });
+  document.getElementById("play").addEventListener("click", play);
+  document.getElementById("rps").addEventListener("input", updateWhatIf);
+
+  svg.addEventListener("click", function(e){
+    if(e.target.closest && e.target.closest(".node")) return;
+    if(moved > 6) return;
+    state.selected = null;
+    render();
+  });
+
+  window.addEventListener("keydown", function(e){
+    if(e.key === "ArrowRight"){ stopPlaying(); setStep(state.step + 1); }
+    else if(e.key === "ArrowLeft"){ stopPlaying(); setStep(state.step - 1); }
+    else if(e.key === " "){ e.preventDefault(); play(); }
+    else if(e.key === "Escape"){ state.selected = null; render(); }
+  });
+
+  build();
+  applyView();
+  renderScenarios();
+  render();
+  updateWhatIf();
+})();
+</script>
+</body>
+</html>
