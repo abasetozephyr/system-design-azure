@@ -10,6 +10,12 @@ engine, §11–§13 for correctness and failure, §14–§17 for scale and geogr
 §18–§24 for the operational design, and §25–§26 for the contracts and worked
 examples.
 
+The technical mechanics are named where they are used, not assumed: §5.4–§5.7 for
+the components, the load balancer, Redis and the vocabulary, §7.8–§7.9 for the
+structures around the book and the lab's names for them, §8.11 for every
+algorithm's cost, and §15.5 for the low-level mechanisms that produce the latency
+budget.
+
 ## Contents
 
 1. The problem
@@ -39,6 +45,13 @@ examples.
 25. Contracts
 26. Worked examples
 27. Glossary and further reading
+
+The implementation mechanics are gathered in four places, so they can be read
+without the operational material: **§5.4–§5.7** (the components and their
+technology, the load balancer, Redis, and the vocabulary in one table), **§7.8–§7.9**
+(the structures around the book, and the lab's names for them), **§8.11** (every
+algorithm and its cost) and **§15.5** (the low-level mechanisms behind the latency
+numbers).
 
 ---
 
@@ -478,6 +491,148 @@ and its determinism, and its money on where the client sits.
 | Archive | Append-only | Every command, forever | Being modified |
 | Observability | Stateless | Metrics, traces, alerts | Being on the trading path |
 
+### 5.4 The components, with their technology
+
+§5.1 draws the boxes. This section puts a name and a mechanism inside each one.
+§23 says which Azure service buys it and what it costs; this table says what the
+software **is**, because a design that says "load balancer" and "cache" without
+naming the mechanism is a diagram, not a plan.
+
+| Component | What it is made of | The mechanism that makes it work | Cost it adds to a command |
+| --- | --- | --- | --- |
+| Global edge | Azure Front Door Premium, WAF, anycast BGP | TLS at the nearest point of presence, HTTP/2 and WebSocket, one name for every client | 0 in-region; one 30–60 ms handshake per session |
+| L4 load balancer | Azure Load Balancer Standard, or an XDP/eBPF director | Five-tuple hash, direct server return, 1 s health probes | ~0 once the connection exists |
+| Session directory | Gateway pods plus a Redis hash keyed by session | Consistent hashing over a ring with virtual nodes | 0; one decision at attach |
+| Order gateway | Rust or C++ pods on AKS, `SO_REUSEPORT`, epoll or `io_uring` | One thread per core, framed parsing, no lock on the request path | 9–18 µs |
+| Pre-trade risk | In-process arrays of limits, mirrored from Redis | Bounds checks and one comparison per limit, no allocation, no call out | 4–9 µs |
+| Sequencer | One pinned thread, an SPSC ring of 8,192 slots | A `u64` counter and a release/acquire publish (§6.2) | 0.6–1.2 µs |
+| Journal | Local NVMe, `O_DIRECT`, group commit, CRC32C | One batched `write` and one `fsync` per batch, checksum from the `crc32` instruction | 2–6 µs amortised |
+| Engine | One pinned core, 2 MB hugepages, an arena of slots | Intrusive lists over slot indices, no I/O, no allocator, no lock (§7) | 6–12 µs |
+| Hot standby | The same binary in another zone | Applies the command stream, publishes nothing | 0 on the primary |
+| Market data spine | Event Hubs Premium, Kafka protocol | A partitioned log, order per partition, readers at their own offset | 0; asynchronous |
+| Conflator and fan-out | Distributor pods, a per-subscriber last-value array | One send per tick per symbol per subscriber, not one per delta | 0 for the venue |
+| Retail sockets | Azure Web PubSub | One server-side socket per client, fan-out inside the service | 0 for the venue |
+| Trade capture | Azure SQL Business Critical, 10 ms batches | Idempotent insert keyed by trade id | 0; off the path |
+| Reference data | SQL as truth, a versioned snapshot in each engine | A version counter, and an engine that refuses a mismatch | 0 when the versions match |
+| The record | ADLS Gen2 with an immutability policy | Append-only blobs, RA-GZRS | 0 |
+| Clock | IEEE 1588 PTP from a GPS grandmaster | Hardware timestamping in the NIC, one timestamp per batch | ±100 µs against the traceable source |
+| Identity | Entra ID, Key Vault Managed HSM, mTLS | Short-lived certificates; revocation by expiry, not by a call | One handshake per session |
+
+Two rules generate every row: **nothing on the trading path does I/O**, and
+**nothing that does I/O is on the trading path**. A row that adds microseconds is
+in the core and must be deterministic; a row that adds none is outside it and
+fails by being replayed, re-read, re-sent or reconnected.
+
+### 5.5 The load balancer: four jobs, and four things it must not do
+
+The design has a load balancer at the edge and nowhere else. It does four jobs,
+and none of them is "forward orders".
+
+| Job | Mechanism | Number |
+| --- | --- | --- |
+| Get the client to a pod | Anycast address, DNS, five-tuple hash into the backend set | One round trip at connect, then nothing |
+| Keep the replies off the balancer | Direct server return: the pod answers with the virtual address as its source, so only requests traverse the director | A 40 Gbps reply path costs the balancer nothing |
+| Keep a session on one pod | Consistent hashing over a ring with virtual nodes, keyed by session id and not by client IP | Losing one pod of 60 moves 1/60 of the sessions: 40,000 of 2M |
+| Notice a dead pod | A health probe every 1 s, three failures to leave the ring, 30 s of connection draining | Detection under 3 s, inside the client's gap-fill budget (§13.3) |
+
+| Path | Which balancer | Why | What it costs |
+| --- | --- | --- | --- |
+| Retail web and WebSocket market data | Front Door, L7 | TLS, WAF, region routing, one name for every client | 20–60 ms at connect, 1–3 ms per proxied request |
+| FIX and OUCH session entry over the internet | L4 with floating IP (DSR) | The pod must own the reply path and the session's sequence | ~0 after connect, plus one probe round trip |
+| Colo cross-connect | No balancer | The member reaches the venue's own L2; a move is a route change | A route change, not a hop |
+| Market data to retail | No balancer, a publisher fan-out | Every subscriber gets the same conflated stream from the distributors | 0, and the distributors scale out instead (§14) |
+
+What the balancer must **not** do:
+
+- **It must not parse an order or know a symbol.** A proxy that understands FIX
+  is a stateful component on the hot path with its own release cycle.
+- **It must not balance market data.** Fan-out is a publisher problem (§14); a
+  balancer in front of 2M sockets is a bottleneck with a health check.
+- **It must not be the engine's failover mechanism.** A TCP probe cannot tell a
+  dead engine from an engine that is three seconds behind. Engine failover is a
+  fencing lease and a flag swap (§13.4), not a virtual-address move.
+- **It must not be sticky by IP.** A retail client on a mobile network changes
+  address mid-session; the session id is the key, and the session carries its own
+  sequence for gap fill when it lands on a new pod.
+
+### 5.6 Redis: the small decisions, and what it must not hold
+
+The design uses Redis for the decisions that must be identical in all 60 gateway
+pods and must survive a pod's death. It is a **shared cache in front of a system
+of record**, not a database of record: the truth for entitlements is SQL, the
+truth for the book is the engine, and the instance can be emptied without losing
+a trade.
+
+| Key | Shape | TTL | Written by | Read by | If it cannot be read |
+| --- | --- | --- | --- | --- | --- |
+| `sess:{id}` | hash: firm, entitlements version, throttle class, mTLS age | 10 min, refreshed on use | Session service | Gateway at attach | New orders rejected, cancels accepted |
+| `ent:{firm}` | hash: symbol limits, notional cap, kill flags | none | Risk control plane | Risk, through the local mirror | Fail closed: no new orders for that firm |
+| `thr:{id}:{window}` | integer counter | 1 s, `INCR` and `EXPIRE` in one script | Gateway | Gateway | Fall back to the local token bucket, same arithmetic |
+| `kill:{symbol}`, `kill:{firm}` | string: reason, actor, time | none | Operator tool | Gateway every 250 ms, and on a push invalidation | Treat the switch as **on** for new orders |
+| `rd:{symbol}:v` | string: reference-data version | none | Reference-data publisher | Engine and gateway at attach | Keep the last version; block only a change |
+| `gw:{pod}` | hash: heartbeat, sessions, build digest | 30 s | Gateway | Ring builder, operator | Treat the pod as gone |
+
+The mechanisms that make it cheap and safe:
+
+- **Hash tags** — `ent:{firm1}` — put every key a script touches in one cluster
+  slot, and one slot is one thread in Redis Cluster, so the script is atomic.
+- **`EVALSHA`** makes a throttle one round trip: read, increment, expire and
+  compare against the limit once, not as a read-modify-write from 60 pods that
+  can interleave.
+- **Client-side caching** (RESP3 invalidation) is what keeps Redis off the hot
+  path: a gateway holds `kill:*` and `ent:*` locally and Redis pushes an
+  invalidation when they change, so a command reads memory, not a socket.
+- **`noeviction`** on the control instance. An evicted kill flag is an
+  uncontrolled market, and an evicted entitlement is a client trading what it may
+  not.
+
+The arithmetic, so the size is a design and not a hope: 2M sessions with a 10
+minute TTL is 2M / 600 = **3,333 reads/s**; session attach at a 20 minute
+average is **1,667 writes/s**; and every other read is an invalidation, not a
+poll. One Redis Enterprise shard carries ~100k ops/s, so the rate needs one and
+the design runs two, zone-redundant, for the zone loss. A read is 150–300 µs p99
+same-zone against a 50–100 ns local hit, which is the whole reason it happens at
+attach and not per command.
+
+| If Redis held | What breaks |
+| --- | --- |
+| The book | A 200 µs hop is 20–60× the match budget, and Redis's order is a slot's, not the market's |
+| The sequence | The market's total order would become a cache's order; a failover can reorder slots, and two replays would disagree (§12.1) |
+| The journal | Redis is a cache: an eviction or a lost tail is a lost trade, and the record must be append-only and immutable (§11.6) |
+| The trade record | It needs ACID, a schema and seven years; that is SQL and ADLS, not a cache (§23) |
+
+A failover is a cache miss, not a logout: the pods keep serving from their local
+copies, the reads behind them are single-flighted to one read per key rather than
+60, and the only visible effect is bounded staleness on a kill or entitlement
+change. Persistence is deliberately off — the instance is rebuilt from SQL, and a
+snapshot of a cache is a slower road to the same state.
+
+### 5.7 The concepts, named once
+
+Each of these is used somewhere in the design, and each one is there to prevent a
+named failure. A reader who knows only the vocabulary can follow the rest of the
+document from this table.
+
+| Concept | What it means here | Used in | Prevents |
+| --- | --- | --- | --- |
+| Single writer, serialised order | One thread applies one total order of commands | §6 | Two matches that disagree about who traded first |
+| Event sourcing and deterministic replay | State is a pure function of the command stream | §11 | A standby, a release or an audit that cannot be reproduced |
+| Command/query separation | Commands change the book; events are derived from them, never the reverse | §11.5, §14 | A publisher that can change the engine's answer |
+| Idempotency | A client order id is applied once, ever | §12.4 | A retry that fills twice |
+| Linearizability | Every command appears to take effect at one instant: its sequence | §12.2 | A client reading a state that never existed |
+| Fencing and leases | An old primary cannot accept commands after a promotion | §13.4 | Split brain: two markets for one symbol |
+| Quorum | A promotion is decided by a majority, not by the survivor | §13.4 | Two primaries after a partition |
+| Consistent hashing | Sessions to gateway pods, symbols to shards | §5.5, §16.2 | Remapping a whole fleet when one pod or shard dies |
+| Back-pressure | A full ring rejects work; it never grows a queue | §6.2, §16.6 | A fill that is four seconds old when it is acknowledged |
+| Conflation | The last value per symbol per subscriber wins | §14.3 | 24M messages/s arriving as sockets |
+| Cache-aside with invalidation | Redis as the shared copy, gateway memory as the fast copy | §5.6 | A network hop inside the match budget |
+| Snapshot plus delta | A base image, then the tail of the journal | §11.3, §14.2 | A recovery measured in hours |
+| Checksums and digests | CRC over each journal record, a digest over the whole book | §11.1, §12.1 | Silent corruption, and a divergence nobody notices |
+| Token bucket | A per-session throttle, local and replicated | §5.6, §16.6 | One client consuming the venue |
+| Idempotent trade capture | An insert keyed by trade id | §12.4, §23 | A trade counted twice after a retry |
+| Bulkhead and kill switch | Per symbol, per firm, venue-wide | §16.6, §19.5 | One symbol or one firm taking the venue down |
+| Monotonic time | One timestamp per batch, never a wall-clock decision | §11.1, §2.2 | A replay that differs because a clock moved |
+
 ---
 
 ## 6. The single writer: why one thread, and how it stays fast
@@ -738,6 +893,49 @@ Symbols are independent by definition of the instrument, so they are the natural
 shard key. The one thing that is **not** independent is a cross-listed symbol on
 two venues; that is a routing problem for the client, not a book for the venue.
 
+### 7.8 The structures around the book
+
+§7.1 is the book. A running engine also holds seven structures that exist so
+that the book can be changed without allocating, without blocking and without a
+syscall.
+
+| Structure | Shape | Size here | Holds | Why not the obvious alternative |
+| --- | --- | --- | --- | --- |
+| Arena of slots | contiguous `Slot[N]`, the index is the address | 40,000 × 64 B = 2.5 MB at the touch; 256 MB reserved per shard (§3.3) | Live and dead orders | One `new Order` per order is an allocator call, a cache miss and a free-list walk inside the match |
+| Free list | LIFO stack of `u32` indices | 8,000 × 4 B = 32 KB | The slots of cancelled and filled orders | A bitmap scan is O(N) per order; LIFO reuses the line already in L1 |
+| Order index | open addressing, linear probe, tombstones, load < 0.5 | 65,536 × 8 B = 512 KB | `order id → slot` | A node-based map allocates per insert and chases a pointer per cancel (§7.5) |
+| Trade ring | SPSC ring of trade records | 4,096 × 64 B = 256 KB | The fills a command produced | A growing vector copies while the engine matches, and the copy is a tail |
+| Event ring | SPSC ring of encoded events | 8,192 × 128 B = 1 MB | Acks, fills, cancels and deltas for the publisher | Writing a socket from the engine thread is a syscall in a 12 µs budget |
+| Snapshot buffer | double buffer, copy-on-write pages | 24–256 MB per shard | The image the snapshot thread serialises | A stop-the-world copy is a 10–100 ms tail (§15.2) |
+| Conflator | per subscriber, a 20-slot last-value array of `(symbol, seq, delta)` | 2M × 20 × 16 B = 640 MB across 26 distributors, ~25 MB each | The latest delta per watched symbol | Sending every delta to every subscriber is 24M messages/s and 42 Gbps (§3.1) |
+
+The sizes are the point: every structure is fixed at start-up, sized from §3, and
+addressed on the hot path by index. An engine whose structures grow is an engine
+with a tail, and the tail arrives at 09:30 on the day the book is deepest.
+
+### 7.9 The same structures, by the names in the lab
+
+The lab implements §7 in TypeScript, so it names the structures differently and
+pays for it in constants, not in rules. This is the mapping:
+
+| Concept | In the lab (`lab/src/engine/orderBook.ts`) | In a production engine | Shown in the lab's |
+| --- | --- | --- | --- |
+| Order slot | `Slot`, held in `slots: Slot[]` | `struct Order`, 64 B, held in an arena | Internals — the 64-byte slot |
+| Free list | `free: number[]` | `u32` LIFO stack in the arena | — |
+| Order index | `index: Map<number, number>` | open addressing, power-of-two capacity | Matching — cancel |
+| Level | `Level { head, tail, qty, count }` in `bidLevels` / `askLevels` | the same six fields, `u32` indices | Matching — the queue at a price |
+| Price ladder | `bidPrices` / `askPrices`, a sorted array of occupied prices | a tick array plus a 64-bit occupancy bitmap | Matching — a sweep across levels |
+| Price removal | `prices.indexOf(price)`, then a splice | a bit clear and a `ctz` for the next occupied tick | — |
+| Stops | `stops: StopOrder[]`, `stopIndex: Map` | a per-side structure ordered by trigger price | Matching — the stop preset |
+| Trades | `trades: Trade[]` | 64 B records in a ring | Matching — the tape |
+| Sequence | `seq` and `tradeSeq` counters | `u64` counters per shard | Concurrency — replay |
+| Digest | `digest()`, FNV-1a over the levels in a fixed order | a wider fold (xxHash) over the same fields | Concurrency — verify a replay |
+
+The `indexOf` row is the one to notice: the lab's ladder is a linear search
+because a demo book has tens of occupied prices. A production engine cannot afford
+that on a deep name at the touch and uses the bitmap, which is the same ladder
+with the search moved into one instruction.
+
 ---
 
 ## 8. Matching algorithms
@@ -929,6 +1127,52 @@ Neither is in the lab, and both are one page of code in production:
   never makes a decision based on wall-clock time. That is what makes a replay
   produce the same trades.
 
+
+### 8.11 The algorithms, and what each one costs
+
+§8.1–§8.9 are the rules. This is their cost, one line each, with the function
+that implements it in the lab. Nothing here is asymptotically surprising; the
+point is that the only loop whose length a client controls is the match itself.
+
+| Algorithm | Structure it runs on | Per command | Worst case | In the lab |
+| --- | --- | --- | --- | --- |
+| Cross test | two scalars | O(1), two comparisons | O(1) | inline in `match` |
+| Best price | ladder head | O(1) | O(1) | `bestBid`, `bestAsk` |
+| Rest an order | append to the level tail | O(1) | O(1) | `insertPrice`, `restSlot` |
+| Cancel | index lookup, two link writes | O(1) expected | O(probe) ≈ 2 | `detach`, `release` |
+| Amend down in size | one field write | O(1) | O(1) | `amend` |
+| Amend price or up in size | detach and rest | O(1) | O(1) | `amend` |
+| FIFO sweep | one maker per step | O(fills) | O(orders at the levels crossed) | `sweepFifo` |
+| Pro-rata allocation | every maker at one level | O(makers at the level) | O(orders at the touch) | `allocateProRata` |
+| FOK pre-check | read-only ladder walk | O(levels crossed) | O(levels crossed) | `fillable` |
+| Stop trigger | the armed stop list | O(stops armed) | O(triggered cascade) | `settleStops`, `queueCrossedStops` |
+| Iceberg refresh | unlink and append | O(1) | O(1) | `refreshIceberg` |
+| Auction uncross | every auction order against every candidate price | O(orders × prices) | O(orders × prices) | `computeUncross` |
+| Trade record | ring push | O(1) per fill | O(1) | `recordTrade` |
+| Digest | fold over the levels | O(orders) | O(orders) | `digest` |
+| Replay | apply the journal | O(commands) | O(commands) | `TradingNode.replay` |
+
+Three of these are algorithm choices and not implementation trivia:
+
+- **Pro-rata is integer arithmetic with a largest-remainder second pass** (§9.2):
+  `floor(take × size / total)` for each maker, then the residual in time order.
+  Floating point would let two replicas disagree on one share, which is a trade
+  that exists on one engine and not on the other.
+- **The uncross is quadratic as written in §10.2 and logarithmic in production.**
+  The lab scans every order against every candidate price, which is right for
+  dozens of auction orders. At the close of a 500,000-order name that scan is
+  over 10¹¹ comparisons; production sorts each side once, walks one two-pointer
+  pass with running prefix sums, and reads the maximum of the volume curve off the
+  table — O(n log n) for the same answer. The algorithm is the difference between
+  a close and an outage.
+- **The FOK pre-check reads and the fill writes** (§8.5). It is two passes because
+  a one-pass version needs a reservation the engine does not have; the pre-check
+  is what makes "all or nothing" true without a rollback log.
+
+One rule the algorithms all obey, which is a property and not an algorithm:
+**every price is an integer tick, every quantity an integer lot, and no decision in
+the engine is made in floating point.** That is what makes the digest, and with it
+the replay, exact.
 
 ---
 
@@ -1643,6 +1887,38 @@ marketing number.
   §23 say so, and the Azure design says which parts are in the cloud and which
   are not.
 
+### 15.5 The mechanisms behind the numbers
+
+Every microsecond in §15.1 is one of these mechanisms, present or absent. A
+design that cannot name the mechanism cannot defend the number.
+
+| Mechanism | Removes | How it is built | What it buys |
+| --- | --- | --- | --- |
+| Core isolation | The scheduler and the tick | `isolcpus`, `nohz_full`, `rcu_nocbs`, one thread per isolated core | No 1–4 ms tick, no involuntary preemption |
+| Busy polling | The wake-up path | The engine spins on the ring's tail; the gateway spins on the NIC queue | 5–20 µs of wakeup latency |
+| Kernel bypass | The kernel network stack | DPDK, AF_XDP or a userspace TCP stack, with the NIC's queue mapped into the process | 10–50 µs of buffers and context switches |
+| `io_uring` with `O_DIRECT` | The journal's syscall cost | Submission and completion queues in shared memory, batched write plus `fdatasync` | 1–2 µs per write instead of 5–10 |
+| Hugepages | TLB misses | 2 MB pages from `MAP_HUGETLB`, transparent hugepages off | One TLB entry per 2 MB instead of per 4 KB |
+| `mlock` | Page faults | `mlockall` with `MCL_CURRENT` and `MCL_FUTURE`, every page pre-touched at start-up | Removes the 10–100 µs fault |
+| NUMA pinning | Cross-socket access | `numactl --cpunodebind --membind`, one socket per engine, the NIC on the same socket | 60–150 ns per access |
+| Cache-line alignment | False sharing | `alignas(64)` on slots, counters and ring heads, with explicit pad bytes | Removes the 100 ns invalidation |
+| Monomorphic code | Mispredictions and i-cache misses | No virtual dispatch in the loop, no `std::function`, one instantiation per order type | 15–20 cycles per avoided misprediction |
+| Prefetch | The first-touch miss | `__builtin_prefetch` on the next maker while the current fill is written | Hides ~100 ns behind the fill |
+| TSC timing | `clock_gettime`'s cost | `rdtscp` plus a calibrated TSC-to-nanosecond factor, one timestamp per batch | A timestamp per command for a few cycles |
+| SIMD and CRC32C | The digest and the journal CRC | The `crc32` instruction, AVX2 for the digest fold | One cycle per 8 bytes instead of per byte |
+| A release/acquire ring | Locks | One SPSC ring per producer, head and tail in different cache lines, `release` on publish | No lock and no `futex` on the command path |
+| `TCP_NODELAY`, jumbo frames | Nagle and per-packet overhead | One write per message, a 9,000-byte MTU on the private network | 40 µs of Nagle, 3× fewer packets |
+
+And the costs that cannot be removed, which is why the budget is what it is:
+
+| Fixed cost | Value | Why it stays |
+| --- | --- | --- |
+| Cache miss to DRAM | 60–100 ns | The book is larger than L2 |
+| Wire time, 100 m of DAC cable | ~500 ns one way | The speed of light in copper |
+| Wire time, 1 km of fibre | ~5 µs one way | The member's cross-connect |
+| One internet round trip | 10–60 ms | The client's stack and the path |
+| The group commit's wait | 0–200 µs | One `fsync` must serve a batch (§11.2) |
+
 ---
 
 ## 16. Scaling to 500 million users
@@ -2221,6 +2497,7 @@ are a different design.
 | Region failover for non-HTTP | **Azure Traffic Manager + Azure DNS** | Priority routing | FIX and colo sessions do not go through HTTP | DNS TTL is the outage |
 | Private path for colo | **ExpressRoute Direct** | 10/100 Gbps, two locations | Microseconds, not milliseconds | A diverse circuit takes over |
 | Stateless order entry | **Azure Kubernetes Service** | Zone-redundant node pools | Scales with sessions, not with order rate | A zone loss is a session rebalance |
+| L4 load balancing for the gateway tier | **Azure Load Balancer Standard** | Zone-redundant, floating IP where the pod must own the reply path | A five-tuple hash and health probes, no parsing, no proxy | A probe removes a pod; its sessions gap-fill (§13.3) |
 | Session, entitlement, throttles | **Azure Managed Redis** | Enterprise, zone-redundant, active geo-replication | Small decisions at microsecond latency | Failover is a cache miss, not a logout |
 | Pre-trade risk | In-process + **Redis** for limits | Inside the gateway | A network hop is a latency budget nobody approves | Fails closed when limits are unreadable |
 | Sequencer and journal | **Azure Dedicated Host** + local NVMe, **Event Hubs** to ship | Single tenant, proximity placement group | A single writer with a sequential append | Crash-stop; recovery is a replay |
@@ -2516,6 +2793,19 @@ pretends 2002 can be recovered will double-fill it.
 | **Hot-hot** | Two live engines, one publishing, both applying |
 | **Fencing** | Preventing an old primary from accepting commands after a promotion |
 | **Conflation** | Keeping only the latest update per symbol per subscriber |
+| **Anycast** | One address announced from many places, so a packet reaches the nearest |
+| **DSR** | Direct server return: replies leave from the backend, not through the balancer |
+| **Consistent hashing** | A ring of pods and keys, so losing a pod moves 1/N of the keys |
+| **Kernel bypass** | Talking to the NIC's queue from user space (DPDK, AF_XDP), skipping the stack |
+| **`io_uring`** | A submission and completion queue for I/O in shared memory, batched |
+| **Hugepages** | 2 MB or 1 GB pages, fewer TLB entries for the book |
+| **SPSC ring** | A single-producer, single-consumer queue with no lock |
+| **Arena** | One preallocated block of slots, addressed by index |
+| **Bitmap ladder** | A tick array with one occupancy bit per tick, searched with `ctz` |
+| **Hash tag** | `{firm}` in a Redis key: forces co-located keys into one cluster slot |
+| **Client-side caching** | The client holds a copy and Redis pushes an invalidation |
+| **Token bucket** | The local throttle: a counter refilled at a rate, spent per order |
+| **Largest remainder** | The pro-rata rule that hands the residual shares out in time order |
 | **Gap fill** | Sending a client the messages it missed, by sequence |
 | **Uncross** | The auction's single-price, maximum-volume match |
 | **Imbalance** | The excess of one side at the indicative price |
@@ -2527,9 +2817,15 @@ pretends 2002 can be recovered will double-fill it.
 Further reading, all official:
 
 - Azure Front Door, WAF and routing: <https://learn.microsoft.com/azure/frontdoor/>
+- Azure Load Balancer, including floating IP and health probes: <https://learn.microsoft.com/azure/load-balancer/>
 - Azure Kubernetes Service and zone redundancy: <https://learn.microsoft.com/azure/aks/>
 - Azure Event Hubs and processing units: <https://learn.microsoft.com/azure/event-hubs/>
 - Azure Managed Redis: <https://learn.microsoft.com/azure/azure-cache-for-redis/>
+- Redis client-side caching and invalidation: <https://redis.io/docs/latest/develop/clients/client-side-caching/>
+- Redis Cluster hash tags: <https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/>
+- io_uring: <https://man7.org/linux/man-pages/man7/io_uring.7.html>
+- DPDK, for the userspace network path: <https://doc.dpdk.org/guides/>
+- Linux PTP hardware clock support: <https://docs.kernel.org/driver-api/ptp.html>
 - Azure Web PubSub: <https://learn.microsoft.com/azure/azure-web-pubsub/>
 - Azure SQL Business Critical and failover groups: <https://learn.microsoft.com/azure/azure-sql/>
 - Azure Data Explorer: <https://learn.microsoft.com/azure/data-explorer/>
