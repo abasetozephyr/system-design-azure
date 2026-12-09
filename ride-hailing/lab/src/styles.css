@@ -1009,10 +1009,17 @@ td.why {
 
 .arch-map {
   width: 100%;
-  min-width: 720px;
   height: auto;
   aspect-ratio: 1740 / 900;
   display: block;
+}
+
+/* A phone cannot show 22 labelled boxes legibly, so the map keeps a minimum
+   width there and the panel scrolls instead of shrinking the labels away. */
+@media (max-width: 1080px) {
+  .arch-map {
+    min-width: 680px;
+  }
 }
 
 .arch-edge {
