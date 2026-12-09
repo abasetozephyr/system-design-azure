@@ -1,11 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// The repository root holds Vite's build files and two entries: the rate-limiter
-// lab (index.html, from rate-limiter/simulator/src) and the matching-engine lab
-// (matching-engine/index.html, from matching-engine/lab/src). Both are built into
-// dist/ so a hosted preview serves each at its own path, and the relative base
-// makes the build work from any path.
+// One static build for the whole site: the landing page at the root, then every
+// lab and flow page at its own folder path. `base: './'` keeps asset URLs
+// relative, so the same dist/ works at a GitHub Pages project path
+// (/system-design-azure/) and at the root of any other static host.
 export default defineConfig({
   base: './',
   plugins: [react()],
@@ -14,11 +13,15 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        main: 'index.html',
+        home: 'index.html',
+        rateLimiter: 'rate-limiter/index.html',
         matchingEngine: 'matching-engine/index.html',
+        counterLab: 'distributed-counter-lab/index.html',
+        rateLimiterFlow: 'rate-limiter/azure-rate-limiter-flow.html',
+        inventoryFlow: 'flash-sale-inventory/azure-inventory-flow.html',
+        leaderboardFlow: 'realtime-gaming-leaderboard/azure-request-flow.html',
       },
     },
   },
   server: { port: 5173 },
 });
-

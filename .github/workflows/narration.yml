@@ -20,7 +20,7 @@ on:
         default: false
       site:
         description: Absolute base URL the feed's links point at
-        default: https://system-design-azure-tkq3--preview.freemilk.app
+        default: https://abasetozephyr.github.io/system-design-azure
 
 concurrency:
   group: narration
@@ -28,6 +28,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   plan:
@@ -136,3 +137,8 @@ jobs:
             git commit -m "$(cat narration/.out/summary.txt)"
             git push
           fi
+
+      - name: Publish the site with the new audio
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main
