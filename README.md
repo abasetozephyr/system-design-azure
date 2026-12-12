@@ -45,7 +45,7 @@ Pages rebuilds the site from `gh-pages` in about a minute. Use **Settings → Pa
 | Realtime leaderboard flow | `/realtime-gaming-leaderboard/azure-request-flow.html` |
 | Listen | `/listen/` |
 
-To publish a fork, push `main` and set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+To publish a fork, push `main`. Then set **Settings → Pages → Build and deployment → Source** to **Deploy from a branch**, with branch `gh-pages` and folder `/`.
 
 ## Listen
 
