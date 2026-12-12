@@ -1,6 +1,6 @@
 # system-design-azure
 
-System design walkthroughs with interactive diagrams for the Azure services that run them, and four runnable labs.
+System design walkthroughs with interactive diagrams for the Azure services that run them, and five runnable labs.
 
 ## Contents
 
@@ -12,6 +12,7 @@ System design walkthroughs with interactive diagrams for the Azure services that
 | [flash-sale-inventory](flash-sale-inventory) | A limited drop end to end: 400,000 units, 1.2M buyers in the first minute, one hero SKU of 50,000 units gone in 6.25 seconds. The waiting room that is a clock rather than a connection, one Redis key per SKU with its Lua, the ledger that outlives it, the expiry that releases exactly once, the T+10 second wave of abandoned holds, scalpers, and the Azure mapping with the drop calendar. Open [`azure-inventory-flow.html`](flash-sale-inventory/azure-inventory-flow.html) for the interactive request flow. |
 | [matching-engine](matching-engine) | A high-frequency stock exchange matching engine for 500M daily users, 1.5B orders a day and 222k commands a second: the order book and its data structures, price-time priority, FIFO and pro-rata, IOC, FOK, stops, icebergs and auctions, the single-writer sequencer, determinism and replay, hot-hot failover, market data fan-out, geo-redundancy and the Azure deployment — with a lab whose pages call the real engine. Open the [lab](matching-engine/README.md), or read the [design](matching-engine/system-design.md) and the [deployment design](matching-engine/azure-deployment-design.md). |
 | [ride-hailing](ride-hailing) | 25M trips a day for 8M drivers online: the request path second by second, the 2.5M-writes-a-second location firehose, grid/quadtree/hex indexes measured, batched dispatch with a Hungarian optimum, ETA, surge as a market, the trip state machine and its lease, the failure catalogue, cells and geo-pods, and the Azure deployment — with a live city simulation whose dispatch engine is real code. Open the [lab](ride-hailing/README.md), the [design](ride-hailing/system-design.md), the [internals](ride-hailing/internals.md), the [deployment design](ride-hailing/azure-deployment-design.md), or the [interactive request flow](ride-hailing/azure-ride-flow.html). |
+| [notification-system](notification-system) | A notification platform for 150M users and 4B events/day: hybrid fan-out, consent and quiet hours, priority queues, idempotent delivery, provider quotas and outage recovery, with Java internals, an Azure deployment design and a live TypeScript lab. Open the [kit](notification-system/README.md), the [system design](notification-system/system-design.md), the [Java internals](notification-system/internals.md), the [Azure design](notification-system/azure-deployment-design.md), the [lab](notification-system/), or the [interactive flow](notification-system/azure-notification-flow.html). |
 
 ## The published site
 
@@ -37,6 +38,8 @@ Pages rebuilds the site from `gh-pages` in about a minute. Use **Settings → Pa
 | Matching engine lab | `/matching-engine/` |
 | Ride-hailing lab | `/ride-hailing/` |
 | Ride-hailing request flow | `/ride-hailing/azure-ride-flow.html` |
+| Notification-system lab | `/notification-system/` |
+| Notification request flow | `/notification-system/azure-notification-flow.html` |
 | Realtime leaderboard flow | `/realtime-gaming-leaderboard/azure-request-flow.html` |
 | Listen | `/listen/` |
 
@@ -51,7 +54,7 @@ The design docs are also narrated: one episode per chapter, the prose as written
 
 ## The labs
 
-The repository root builds the whole static site: the landing page, all four labs and the four interactive flow pages. The counter lab also keeps its own `package.json` and Vite config, so it still runs on its own.
+The repository root builds the whole static site: the landing page, all five labs and the five interactive flow pages. The counter lab also keeps its own `package.json` and Vite config, so it still runs on its own.
 
 `rate-limiter/simulator` is a Vite + React + TypeScript app: the full request path (WAF → gateway → limiter → Redis → origin) with the real response headers at each hop, fault injection, live charts and six challenges checked against the running fleet.
 
