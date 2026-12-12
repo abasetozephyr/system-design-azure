@@ -7,3 +7,7 @@ dist/
 narration/.cache/
 narration/.out/
 narration/manifest.json
+
+
+# Java walkthrough output
+notification-system/*.class

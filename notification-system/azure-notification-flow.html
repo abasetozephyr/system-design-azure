@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0d14">
+<meta name="description" content="Interactive notification-platform request flow: transactional sends, campaigns, celebrity fan-out, provider outages and regional recovery.">
+<title>Azure notification flow — 150M users</title>
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#0a0d14;--bg2:#0e1422;--panel:#111a2a;--panel2:#162238;
+    --line:#283852;--text:#e7eefb;--muted:#9aabc4;--dim:#697d9d;
+    --cyan:#48d6cf;--blue:#72aaff;--violet:#b89aff;--amber:#f5b84c;
+    --green:#5cdb91;--red:#ff7d86;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{display:flex;flex-direction:column;min-height:100vh;background:radial-gradient(1100px 650px at 70% -15%,#172441 0%,var(--bg) 62%);color:var(--text);font:14px/1.5 var(--sans)}
+  button,a,input{font:inherit;color:inherit}
+  a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
+  button{border:1px solid var(--line);border-radius:9px;background:var(--panel2);padding:7px 10px;cursor:pointer}
+  button:hover{border-color:var(--cyan);background:#1b2a43}
+  button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(10,13,20,.88);backdrop-filter:blur(10px)}
+  .brand{display:flex;align-items:baseline;gap:10px}.brand strong{font-size:15px;letter-spacing:-.02em}.brand span{font-size:12px;color:var(--muted)}
+  .toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.toolbar button{font-size:12px}.toolbar .primary{border-color:#238d8c;background:#123b3a;color:#cafff4}.toolbar .play-state{min-width:50px;text-align:center;color:var(--muted);font:11px var(--mono)}
+  .app{flex:1;min-height:0;display:grid;grid-template-columns:230px minmax(350px,1fr) 326px}
+  aside{min-height:0;overflow:auto;background:rgba(14,20,34,.76)}
+  #scenarios{border-right:1px solid var(--line);padding:16px 12px}
+  #details{border-left:1px solid var(--line);padding:16px 14px 26px}
+  .eyebrow{margin:0 0 7px;color:var(--dim);font:600 10px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+  h2{font-size:14px;line-height:1.3;margin:0 0 8px}h3{font-size:13px;margin:0 0 7px}
+  .intro{margin:0 0 14px;color:var(--muted);font-size:12px}
+  .scenario{display:block;width:100%;text-align:left;margin:0 0 6px;padding:9px 10px;background:transparent;border-color:transparent}
+  .scenario strong{display:block;font-size:12px}.scenario span{display:block;margin-top:2px;color:var(--muted);font-size:10.5px;line-height:1.35}
+  .scenario.active{background:var(--panel2);border-color:#3e6886}
+  .legend{display:grid;gap:6px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+  .legend span{display:flex;align-items:center;gap:8px}.swatch{width:8px;height:8px;border-radius:50%;background:var(--k);box-shadow:0 0 9px color-mix(in srgb,var(--k) 50%,transparent)}
+  .canvaswrap{position:relative;min-width:0;min-height:480px;overflow:hidden;background:radial-gradient(ellipse at 48% 45%,rgba(32,51,77,.18),transparent 68%)}
+  svg{display:block;width:100%;height:100%;min-height:480px;touch-action:pan-x pan-y}
+  .edge{fill:none;stroke:#34445f;stroke-width:2;opacity:.52;marker-end:url(#arrow)}
+  .edge.active{stroke:var(--cyan);stroke-width:3;opacity:1;stroke-dasharray:9 7;animation:flow .9s linear infinite;marker-end:url(#arrow-active)}
+  .edge.async{stroke:#715c91}.edge.async.active{stroke:var(--violet);marker-end:url(#arrow-violet)}
+  .edge-label{fill:#788ba7;font-size:11px;text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+  .node{cursor:pointer;--node:var(--cyan)}
+  .node[data-node="caller"],.node[data-node="edge"],.node[data-node="api"]{--node:var(--blue)}
+  .node[data-node="ledger"],.node[data-node="queues"],.node[data-node="inbox"],.node[data-node="outbox"]{--node:var(--amber)}
+  .node[data-node="providers"],.node[data-node="realtime"]{--node:var(--green)}
+  .node[data-node="receipts"],.node[data-node="region"]{--node:var(--violet)}
+  .node rect{fill:var(--node);fill-opacity:.1;stroke:var(--node);stroke-opacity:.55;stroke-width:1.5;rx:12;transition:fill-opacity .16s,stroke .16s}
+  .node text{fill:var(--text);font-size:13px;font-weight:650;text-anchor:middle;pointer-events:none}.node .sub{fill:#99abc4;font-size:10px;font-weight:400}
+  .node.active rect{fill-opacity:.25;stroke-opacity:1;stroke-width:2.5;filter:drop-shadow(0 0 10px var(--node))}.node.selected rect{stroke:#fff;stroke-opacity:.95}
+  .node.dim{opacity:.34}.node:focus rect{stroke:#fff;stroke-width:2.5}
+  .flow{stroke-dasharray:9 7;animation:flow .9s linear infinite}
+  @keyframes flow{to{stroke-dashoffset:-32}}
+  .zoom-hint{position:absolute;left:12px;bottom:11px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:rgba(10,13,20,.72);color:var(--dim);font-size:10px}
+  .card{padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(17,26,42,.88);margin-bottom:12px}
+  .step-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--dim);font:11px var(--mono);margin-bottom:7px}.step-head b{color:var(--cyan)}
+  #stepTitle{font-size:14px;margin:0 0 7px}#stepText{margin:0;color:#c4d1e6;font-size:12.5px;min-height:76px}
+  .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.chip{padding:3px 7px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:10px}.chip strong{color:var(--text)}
+  .node-info{font-size:12px;color:var(--muted);margin:0 0 10px}.node-info strong{color:var(--text)}
+  dl{display:grid;grid-template-columns:66px 1fr;gap:5px 9px;margin:0;font-size:11.5px}dt{color:var(--dim)}dd{margin:0;color:#c5d2e6}
+  .capacity{margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}.capacity label{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px}.capacity output{color:var(--cyan);font:12px var(--mono)}
+  input[type=range]{width:100%;margin:10px 0 3px;accent-color:var(--cyan)}
+  .capacity-result{display:flex;justify-content:space-between;gap:8px;margin-top:5px;color:var(--dim);font:10.5px var(--mono)}.capacity-result b{color:var(--text)}
+  .footer{padding:8px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:10.5px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .footer a{color:var(--muted)}
+  @media(max-width:1120px){.app{grid-template-columns:200px minmax(300px,1fr) 290px}}
+  @media(max-width:900px){body{height:auto;min-height:100vh}.app{grid-template-columns:1fr;grid-template-rows:auto minmax(440px,56vh) auto}.canvaswrap{order:1}.canvaswrap svg{height:56vh;min-height:440px}#scenarios{order:2;border-right:0;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:12px}.intro,#scenarios>.eyebrow,.legend{grid-column:1/-1}.scenario{margin:0}#details{order:3;border-left:0;border-top:1px solid var(--line);padding:14px}.details-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.details-grid .card{margin:0}}
+  @media(max-width:560px){header{padding:9px 11px}.brand{display:block}.brand span{display:block}.toolbar{width:100%}.toolbar button{flex:1}.app{grid-template-rows:auto minmax(360px,52vh) auto}.canvaswrap{min-height:360px}.canvaswrap svg{min-height:360px;height:52vh}#scenarios{grid-template-columns:1fr 1fr}.details-grid{grid-template-columns:1fr}.footer{font-size:10px}}
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure notification flow</strong><span>150M users · 4B events/day · one event to every channel</span></div>
+  <div class="toolbar" aria-label="Flow controls">
+    <button id="restart" type="button" title="Restart this scenario">Restart</button>
+    <button id="prev" type="button" title="Previous step">Prev</button>
+    <button id="play" class="primary" type="button" aria-pressed="false">Play</button>
+    <button id="next" type="button" title="Next step">Next</button>
+    <span class="play-state" id="counter" aria-live="polite">1 / 1</span>
+  </div>
+</header>
+<div class="app">
+  <aside id="scenarios" aria-label="Scenarios">
+    <p class="eyebrow">Scenarios</p>
+    <p class="intro">Choose a path. The moving highlight follows the active request through the architecture.</p>
+    <div id="scenarioList"></div>
+    <div class="legend" aria-label="Architecture legend">
+      <span><i class="swatch" style="--k:#72aaff"></i>Callers &amp; edge</span>
+      <span><i class="swatch" style="--k:#48d6cf"></i>Core delivery path</span>
+      <span><i class="swatch" style="--k:#b89aff"></i>Async data / receipts</span>
+      <span><i class="swatch" style="--k:#f5b84c"></i>Storage &amp; queues</span>
+      <span><i class="swatch" style="--k:#5cdb91"></i>External channels</span>
+    </div>
+  </aside>
+  <main class="canvaswrap" aria-label="Notification system architecture diagram">
+    <svg id="diagram" viewBox="0 0 1180 700" role="img" aria-labelledby="diagramTitle diagramDesc" preserveAspectRatio="xMidYMid meet">
+      <title id="diagramTitle">Notification platform request flow</title>
+      <desc id="diagramDesc">Click a component for its responsibility. Choose a scenario to animate its path.</desc>
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526581"/></marker>
+        <marker id="arrow-active" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#48d6cf"/></marker>
+        <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b89aff"/></marker>
+      </defs>
+      <!-- Edges -->
+      <path class="edge" data-from="caller" data-to="edge" d="M155 125 H245"/><text class="edge-label" x="200" y="112">HTTPS</text>
+      <path class="edge" data-from="edge" data-to="api" d="M355 125 H445"/><text class="edge-label" x="400" y="112">auth + quota</text>
+      <path class="edge" data-from="api" data-to="dispatcher" d="M555 125 H645"/><text class="edge-label" x="600" y="112">202 + outbox</text>
+      <path class="edge async" data-from="dispatcher" data-to="ledger" d="M700 170 C715 215 750 250 780 275"/><text class="edge-label" x="741" y="228">event + ledger</text>
+      <path class="edge" data-from="dispatcher" data-to="policy" d="M755 145 C820 165 875 205 925 250"/><text class="edge-label" x="850" y="195">audience + policy</text>
+      <path class="edge" data-from="policy" data-to="queues" d="M980 250 C980 220 990 195 1000 170"/><text class="edge-label" x="1014" y="218">eligible work</text>
+      <path class="edge async" data-from="dispatcher" data-to="outbox" d="M700 170 C700 365 745 405 815 435"/><text class="edge-label" x="723" y="375">celebrity post</text>
+      <path class="edge" data-from="queues" data-to="workers" d="M1055 125 H1065"/><text class="edge-label" x="1060" y="112">priority</text>
+      <path class="edge" data-from="workers" data-to="providers" d="M1120 170 V250"/><text class="edge-label" x="1161" y="214">provider API</text>
+      <path class="edge async" data-from="providers" data-to="receipts" d="M1120 330 C1085 405 1000 520 900 550"/><text class="edge-label" x="1038" y="437">callbacks</text>
+      <path class="edge" data-from="workers" data-to="inbox" d="M1090 170 C1045 260 995 365 945 430"/><text class="edge-label" x="1038" y="326">in-app row</text>
+      <path class="edge" data-from="inbox" data-to="realtime" d="M1000 475 H1065"/><text class="edge-label" x="1032" y="462">live session</text>
+      <path class="edge async" data-from="ledger" data-to="receipts" d="M835 330 C865 390 890 500 900 550"/><text class="edge-label" x="875" y="424">audit / analytics</text>
+      <path class="edge async" data-from="outbox" data-to="inbox" d="M870 475 H890"/><text class="edge-label" x="880" y="463">read merge</text>
+      <path class="edge async" data-from="edge" data-to="region" d="M300 170 V525"/><text class="edge-label" x="341" y="355">health routing</text>
+      <path class="edge async" data-from="region" data-to="queues" d="M355 565 C670 650 930 450 970 170"/><text class="edge-label" x="632" y="615">fenced replay</text>
+      <!-- Nodes -->
+      <g class="node" data-node="caller" tabindex="0" role="button" aria-label="Product callers">
+        <rect x="45" y="85" width="110" height="80"/><text x="100" y="119">Product<tspan x="100" dy="17">callers</tspan><tspan class="sub" x="100" dy="16">services / campaigns</tspan></text>
+      </g>
+      <g class="node" data-node="edge" tabindex="0" role="button" aria-label="Front Door and WAF">
+        <rect x="245" y="85" width="110" height="80"/><text x="300" y="119">Front Door<tspan x="300" dy="17">+ WAF</tspan><tspan class="sub" x="300" dy="16">global edge</tspan></text>
+      </g>
+      <g class="node" data-node="api" tabindex="0" role="button" aria-label="API Management and send API">
+        <rect x="445" y="85" width="110" height="80"/><text x="500" y="119">APIM<tspan x="500" dy="17">+ Send API</tspan><tspan class="sub" x="500" dy="16">identity / contract</tspan></text>
+      </g>
+      <g class="node" data-node="dispatcher" tabindex="0" role="button" aria-label="Dispatcher and audience resolver">
+        <rect x="645" y="85" width="110" height="85"/><text x="700" y="119">Dispatcher<tspan x="700" dy="17">+ audience</tspan><tspan class="sub" x="700" dy="16">bounded shard work</tspan></text>
+      </g>
+      <g class="node" data-node="ledger" tabindex="0" role="button" aria-label="Event ledger and transactional outbox">
+        <rect x="780" y="250" width="110" height="80"/><text x="835" y="282">Event ledger<tspan x="835" dy="17">+ outbox</tspan><tspan class="sub" x="835" dy="16">SQL / PostgreSQL</tspan></text>
+      </g>
+      <g class="node" data-node="policy" tabindex="0" role="button" aria-label="Preference and policy gate">
+        <rect x="925" y="250" width="110" height="80"/><text x="980" y="282">Preference<tspan x="980" dy="17">+ policy</tspan><tspan class="sub" x="980" dy="16">opt-out / quiet / cap</tspan></text>
+      </g>
+      <g class="node" data-node="queues" tabindex="0" role="button" aria-label="Durable priority queues">
+        <rect x="945" y="85" width="110" height="85"/><text x="1000" y="119">Service Bus<tspan x="1000" dy="17">P0 / P1 / P2</tspan><tspan class="sub" x="1000" dy="16">schedule + DLQ</tspan></text>
+      </g>
+      <g class="node" data-node="workers" tabindex="0" role="button" aria-label="Channel workers">
+        <rect x="1065" y="85" width="110" height="85"/><text x="1120" y="119">Channel<tspan x="1120" dy="17">workers</tspan><tspan class="sub" x="1120" dy="16">quota + breaker</tspan></text>
+      </g>
+      <g class="node" data-node="providers" tabindex="0" role="button" aria-label="External push, email and SMS providers">
+        <rect x="1065" y="250" width="110" height="80"/><text x="1120" y="281">Providers<tspan x="1120" dy="17">APNs / FCM / ACS</tspan><tspan class="sub" x="1120" dy="16">handoff ≠ display</tspan></text>
+      </g>
+      <g class="node" data-node="inbox" tabindex="0" role="button" aria-label="User inbox store">
+        <rect x="890" y="435" width="110" height="80"/><text x="945" y="467">Inbox store<tspan x="945" dy="17">Cosmos DB</tspan><tspan class="sub" x="945" dy="16">user partition / cursor</tspan></text>
+      </g>
+      <g class="node" data-node="realtime" tabindex="0" role="button" aria-label="Realtime gateway">
+        <rect x="1065" y="435" width="110" height="80"/><text x="1120" y="467">Web PubSub<tspan x="1120" dy="17">/ SignalR</tspan><tspan class="sub" x="1120" dy="16">8M sessions target</tspan></text>
+      </g>
+      <g class="node" data-node="outbox" tabindex="0" role="button" aria-label="Celebrity author outbox">
+        <rect x="760" y="435" width="110" height="80"/><text x="815" y="467">Author outbox<tspan x="815" dy="17">celebrity posts</tspan><tspan class="sub" x="815" dy="16">bounded read merge</tspan></text>
+      </g>
+      <g class="node" data-node="receipts" tabindex="0" role="button" aria-label="Receipts and analytics stream">
+        <rect x="845" y="550" width="110" height="80"/><text x="900" y="582">Receipts<tspan x="900" dy="17">Event Hubs</tspan><tspan class="sub" x="900" dy="16">async audit / analytics</tspan></text>
+      </g>
+      <g class="node" data-node="region" tabindex="0" role="button" aria-label="Secondary region and recovery">
+        <rect x="245" y="525" width="110" height="80"/><text x="300" y="557">Secondary<tspan x="300" dy="17">region</tspan><tspan class="sub" x="300" dy="16">fenced replay</tspan></text>
+      </g>
+    </svg>
+    <div class="zoom-hint">Select a scenario or click any component for its role.</div>
+  </main>
+  <aside id="details" aria-label="Scenario and component details">
+    <div class="details-grid">
+      <section class="card" aria-live="polite">
+        <div class="step-head"><span id="scenarioName">Transactional send</span><b id="counterDetail">1 / 6</b></div>
+        <h2 id="stepTitle">Caller submits an event</h2>
+        <p id="stepText"></p>
+        <div class="chips" id="stepChips"></div>
+      </section>
+      <section class="card">
+        <p class="eyebrow">Selected component</p>
+        <h2 id="nodeTitle">Front Door + WAF</h2>
+        <p class="node-info" id="nodeRole"></p>
+        <dl><dt>Azure</dt><dd id="nodeAzure"></dd><dt>Failure rule</dt><dd id="nodeFailure"></dd><dt>Data</dt><dd id="nodeData"></dd></dl>
+      </section>
+    </div>
+    <section class="capacity">
+      <p class="eyebrow">Capacity sandbox · model only</p>
+      <label for="rate"><span>Logical events per second</span><output id="rateOut" for="rate">222,222/s</output></label>
+      <input id="rate" type="range" min="10000" max="800000" step="10000" value="222222">
+      <div class="capacity-result"><span>Workers @ 25k events/s</span><b id="workerCount">9</b></div>
+      <div class="capacity-result"><span>Peak queue budget</span><b id="budgetState">within 500k/s</b></div>
+      <p class="intro" style="margin:10px 0 0">A planning illustration only. It excludes recipient fan-out, provider quotas, retries and database bottlenecks.</p>
+    </section>
+  </aside>
+</div>
+<footer class="footer"><span>Design point: 150M users · 4B events/day · 8M live connections. Provider acceptance is not proof of display.</span><span><a href="./">Open the lab</a> · <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/notification-system/system-design.md">System design</a> · <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/notification-system/azure-deployment-design.md">Azure design</a></span></footer>
+<script>
+(() => {
+  const nodeInfo = {
+    caller:{name:'Product callers',role:'Business services and campaign control plane submit typed events; they never send provider credentials.',azure:'Application services using managed identity / Entra ID.',failure:'Caller retries with the same idempotency key; tenant quota bounds damage.',data:'Template ID, recipient/audience reference, and minimal event data.'},
+    edge:{name:'Front Door + WAF',role:'Terminates global edge traffic, filters common abuse and routes to a healthy region.',azure:'Azure Front Door with WAF policy.',failure:'Health-based origin shift; policy changes are versioned and reversible.',data:'TLS metadata and routing signals; avoid logging body/PII.'},
+    api:{name:'APIM + Send API',role:'Authenticates the service, validates schema and assigns priority from approved template policy.',azure:'API Management and stateless API workers.',failure:'Reject before acceptance on auth/quota errors; successful response follows durable commit.',data:'Idempotency key, canonical request hash and stable event ID.'},
+    dispatcher:{name:'Dispatcher + audience resolver',role:'Expands bounded work, computes per-recipient/channel delivery IDs and routes ordinary vs celebrity fan-out.',azure:'Container Apps or AKS worker deployment.',failure:'Leased shard work is replayed after crash; consumers are idempotent.',data:'Snapshot ID, shard cursor, policy version and queue envelope.'},
+    ledger:{name:'Event ledger + outbox',role:'The durable acceptance boundary: event and publishable outbox record commit together.',azure:'Azure SQL Database or PostgreSQL Flexible Server.',failure:'API does not claim acceptance before commit; relay safely republishes after crash.',data:'Tenant/event/idempotency tuple, request hash and outbox state.'},
+    policy:{name:'Preference + policy gate',role:'Applies hard opt-outs, quiet hours, frequency caps, suppression and tenant policy.',azure:'Cosmos DB preference projection with a strongly consistent suppression path as required.',failure:'Recheck before handoff; high-risk channels fail closed when consent state is unknown.',data:'Preference version, channel decision, schedule time and reason.'},
+    queues:{name:'Durable priority queues',role:'Separates critical, transactional and growth traffic; schedules future work and isolates poison messages.',azure:'Azure Service Bus Premium queues/topics and DLQ.',failure:'Pause P2 first on saturation; use outbox and stable IDs for replay.',data:'Small immutable envelope, delivery ID, priority, attempt and not-before.'},
+    workers:{name:'Channel workers',role:'Own provider-specific concurrency, quota tokens, circuit breakers, retry classification and attempt records.',azure:'Container Apps or AKS, isolated by channel/provider account.',failure:'Breaker preserves backlog; full-jitter retry is bounded by age and attempt budget.',data:'Delivery ID, endpoint reference, template version and trace ID.'},
+    providers:{name:'External providers',role:'APNs/FCM accept push requests; ACS or another vendor handles email/SMS.',azure:'Direct provider APIs or Azure Communication Services, selected per channel.',failure:'Handoff can be ambiguous; callbacks are verified and status is not overstated.',data:'Minimal rendered payload and provider idempotency key where supported.'},
+    inbox:{name:'Inbox store',role:'Durable in-app messages, read state and cursor pagination; also the recovery path for realtime gaps.',azure:'Azure Cosmos DB partitioned by user ID, with TTL chosen by retention policy.',failure:'Throttle/backpressure hot users; use stable row keys and replayable writes.',data:'Small message row, event ID, read state and expiry.'},
+    realtime:{name:'Web PubSub / SignalR',role:'Routes ephemeral live messages to current sessions; clients resume from durable inbox cursor.',azure:'Azure Web PubSub or SignalR Service.',failure:'Reconnect after gateway loss; never treat a socket as durable storage.',data:'User/session lease and bounded resume cursor.'},
+    outbox:{name:'Celebrity author outbox',role:'Stores one post reference for a high-follower author instead of copying to millions of inboxes.',azure:'Cosmos DB author/time partitions plus bounded cache.',failure:'Bound merge fan-in and isolate a hot author; deduplicate with materialized inbox rows.',data:'Immutable post ID and timestamp, not follower-sized payload copies.'},
+    receipts:{name:'Receipts + analytics',role:'Normalizes provider callbacks and client receipts, then updates projections and SLO dashboards asynchronously.',azure:'Event Hubs to ADLS/analytics and Azure Monitor.',failure:'Consumer lag is visible and replayable; it never blocks the send path.',data:'Attempt IDs, provider outcome, trace ID and privacy-safe user reference.'},
+    region:{name:'Secondary region',role:'Receives routed ingress after a tested failover; rebuilds ephemeral presence and replays durable work.',azure:'Paired Azure region with replicated data/resources chosen per RPO.',failure:'Fence old writers, reconcile ledger/outbox/broker, then throttle replay.',data:'Stable event/delivery IDs and region-specific ownership leases.'}
+  };
+  const scenarios = {
+    transactional:{title:'Transactional send',summary:'One event, two channels, idempotent end to end.',path:['caller','edge','api','dispatcher','ledger','policy','queues','workers','providers','receipts'],steps:[
+      ['Caller submits a typed event','The payment service sends a template ID, recipient, channel choices and a stable idempotency key. Priority is derived from trusted template policy.',['service identity','same key on retry']],
+      ['Edge routes and filters','Front Door routes to a healthy region; WAF and APIM authenticate the workload and apply tenant quotas before core work.',['WAF','tenant quota']],
+      ['Send API commits acceptance','The API compares the canonical request hash and commits the event row with its outbox row in one database transaction.',['event ledger','transactional outbox']],
+      ['Relay publishes bounded work','A relay publishes from the outbox. A crash after broker publish can cause a duplicate, so event IDs remain stable.',['at-least-once publish','dedup key']],
+      ['Policy creates delivery decisions','Audience resolution creates one delivery ID per recipient and channel. Hard opt-out wins; quiet hours and caps can defer or suppress.',['push + inbox','preference version']],
+      ['Queue preserves urgency','Durable P1 work waits in its channel lane; scheduled items and retries retain their due time without blocking acceptance.',['P0 / P1 / P2','DLQ']],
+      ['Worker hands off to provider','Push worker uses a provider budget and breaker; inbox worker commits a stable inbox row. Retries append attempts to the same delivery.',['token bucket','stable delivery ID']],
+      ['Receipt is a separate fact','Provider acceptance is recorded as handoff. Later callbacks or client reads update the receipt projection asynchronously.',['handoff ≠ display','trace ID']]
+    ]},
+    broadcast:{title:'30M-recipient campaign',summary:'P2 drains at a paced rate without taking over the transactional lane.',path:['caller','edge','api','dispatcher','ledger','policy','queues','workers','providers','receipts'],steps:[
+      ['Freeze audience before sending','Campaign control plane materializes a versioned audience snapshot and records the count/checksum; no 30M-ID request body.',['snapshot ID','30M recipients']],
+      ['Create bounded shard jobs','Dispatcher makes deterministic shard jobs with cursors and leases; retries resume from durable progress.',['shard cursor','idempotent resume']],
+      ['Apply preferences per recipient','Workers check opt-out, quiet hours, cap and endpoint status; suppressed recipients are counted with a reason.',['policy decision','preference version']],
+      ['Pace P2 by provider budget','Campaign lane uses residual capacity and a per-provider token budget. At 8,333/s, 30M recipients fit a one-hour target before retries/suppressions.',['8,333 recipients/s','campaign deadline']],
+      ['Keep P0/P1 service reserved','Transactional lanes keep a minimum share; operators can pause campaign shards while P0/P1 continue.',['priority isolation','pause control']],
+      ['Reconcile durable outcomes','Dashboard aggregates accepted, eligible, suppressed, handed-off and failed counts from ledger/receipt state.',['no fake delivered count','auditable totals']]
+    ]},
+    celebrity:{title:'Celebrity post',summary:'One outbox row for a celebrity; merge a bounded recent window on read.',path:['caller','edge','api','dispatcher','ledger','outbox','inbox','realtime'],steps:[
+      ['A high-follower author posts','The graph shows the author above the configured hybrid threshold; follower count is skewed, not uniform.',['fan-out decision','threshold version']],
+      ['Write one author-outbox entry','Do not synchronously make millions of user inbox writes. Store an immutable post ID and timestamp.',['O(1) post write','hot-author isolation']],
+      ['Push only an eligible subset','Notify the engaged subset on push; the complete post remains available in-app under channel preferences.',['push budget','opt-out respected']],
+      ['Merge on inbox open','Reader fetches its own inbox plus a bounded recent slice from each followed celebrity outbox.',['bounded fan-in','cursor pagination']],
+      ['Deduplicate during transition','If a post moves between eager and read fan-out, stable `(recipient, post)` identity prevents duplicate rows.',['stable post ID','materialized merge']]
+    ]},
+    outage:{title:'Provider outage',summary:'Stop amplifying failure; keep eligible work durable and visible.',path:['caller','edge','api','dispatcher','ledger','queues','workers','providers','receipts'],steps:[
+      ['Provider starts returning errors','Worker classifies 429, retryable 5xx, permanent endpoint errors and ambiguous timeouts separately.',['error taxonomy','attempt record']],
+      ['Open the provider breaker','After the configured failure window, stop new calls to that account. Local token waits do not count as provider failures.',['circuit breaker','per-account bulkhead']],
+      ['Schedule bounded retries','Full jitter and provider Retry-After spread attempts. Expired work stops; P2 campaign admission is paused first.',['full jitter','retry budget']],
+      ['Keep status honest','Queued work remains queued; no dashboard reports it as delivered. Unknown handoff outcome is distinct from definite failure.',['queue age','unknown outcome']],
+      ['Probe and drain gradually','A controlled half-open probe checks recovery; worker rate ramps back under the provider budget.',['one probe','paced backlog']],
+      ['Quarantine poison work','Permanent schema/template problems move to DLQ with attempt history and audited redrive tooling.',['DLQ age','redrive rate limit']]
+    ]},
+    failover:{title:'Regional failover',summary:'Fence writers, shift ingress and reconcile before replay.',path:['caller','edge','region','queues','workers','inbox','receipts'],steps:[
+      ['External synthetic journey fails','Use independent probes to confirm the critical path and region scope; control-plane green alone is not enough.',['synthetic send/read','failure scope']],
+      ['Fence the old write owner','Stop new writes from the failed/isolated region to avoid split-brain idempotency ownership.',['writer lease','no split brain']],
+      ['Route ingress to secondary','Front Door shifts traffic only after the secondary API, queue, database, secrets and provider egress are healthy.',['health-based routing','tested origin']],
+      ['Reconcile ledger and queues','Compare accepted events, outbox and broker positions against the declared replication RPO. Presence is rebuilt, not restored as truth.',['RPO window','reconciliation']],
+      ['Replay with stable identities','Replay at a controlled rate with event/delivery IDs and provider idempotency where supported; unknown outcomes can still duplicate.',['idempotent replay','rate-limited']],
+      ['Verify policy and user state','Check opt-out versions, P0 authorization, inbox cursor continuity, provider health and queue age before declaring recovery.',['consent check','recovery SLO']]
+    ]}
+  };
+  const list = document.getElementById('scenarioList');
+  const edges = [...document.querySelectorAll('.edge[data-from]')];
+  const nodes = [...document.querySelectorAll('.node[data-node]')];
+  let activeKey = 'transactional';
+  let stepIndex = 0;
+  let selectedNode = 'edge';
+  let timer = null;
+
+  Object.entries(scenarios).forEach(([key, scenario]) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'scenario'; button.dataset.key = key;
+    const title = document.createElement('strong'); title.textContent = scenario.title;
+    const summary = document.createElement('span'); summary.textContent = scenario.summary;
+    button.append(title, summary);
+    button.addEventListener('click', () => selectScenario(key));
+    list.append(button);
+  });
+
+  function current() { return scenarios[activeKey]; }
+  function selectScenario(key) { stop(); activeKey = key; stepIndex = 0; render(); }
+  function selectNode(id) { selectedNode = id; renderNode(); render(); }
+  function renderNode() {
+    const item = nodeInfo[selectedNode];
+    if (!item) return;
+    document.getElementById('nodeTitle').textContent = item.name;
+    document.getElementById('nodeRole').textContent = item.role;
+    document.getElementById('nodeAzure').textContent = item.azure;
+    document.getElementById('nodeFailure').textContent = item.failure;
+    document.getElementById('nodeData').textContent = item.data;
+  }
+  function render() {
+    const scenario = current();
+    const step = scenario.steps[stepIndex];
+    const activePath = new Set(scenario.path);
+    document.getElementById('scenarioName').textContent = scenario.title;
+    document.getElementById('counter').textContent = `${stepIndex + 1} / ${scenario.steps.length}`;
+    document.getElementById('counterDetail').textContent = `${stepIndex + 1} / ${scenario.steps.length}`;
+    document.getElementById('stepTitle').textContent = step[0];
+    document.getElementById('stepText').textContent = step[1];
+    document.getElementById('stepChips').replaceChildren(...step[2].map((text) => {
+      const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = text; return chip;
+    }));
+    document.querySelectorAll('.scenario').forEach((button) => button.classList.toggle('active', button.dataset.key === activeKey));
+    const seen = new Set();
+    const visibleCount = Math.ceil(((stepIndex + 1) / scenario.steps.length) * scenario.path.length);
+    scenario.path.slice(0, visibleCount).forEach((id) => seen.add(id));
+    nodes.forEach((node) => {
+      const id = node.dataset.node;
+      node.classList.toggle('dim', !activePath.has(id));
+      node.classList.toggle('active', seen.has(id));
+      node.classList.toggle('selected', id === selectedNode);
+    });
+    edges.forEach((edge) => {
+      const from = edge.dataset.from, to = edge.dataset.to;
+      const active = activePath.has(from) && activePath.has(to) && seen.has(from) && seen.has(to);
+      edge.classList.toggle('active', active);
+      edge.classList.toggle('flow', active);
+    });
+    document.getElementById('play').textContent = timer ? 'Pause' : 'Play';
+    document.getElementById('play').setAttribute('aria-pressed', String(Boolean(timer)));
+    renderNode();
+  }
+  function stop() { if (timer) window.clearInterval(timer); timer = null; }
+  function next() {
+    if (stepIndex < current().steps.length - 1) { stepIndex += 1; render(); }
+    else stop();
+  }
+  document.getElementById('restart').addEventListener('click', () => { stop(); stepIndex = 0; render(); });
+  document.getElementById('prev').addEventListener('click', () => { stop(); stepIndex = Math.max(0, stepIndex - 1); render(); });
+  document.getElementById('next').addEventListener('click', () => { stop(); next(); render(); });
+  document.getElementById('play').addEventListener('click', () => {
+    if (timer) { stop(); render(); return; }
+    if (stepIndex >= current().steps.length - 1) stepIndex = 0;
+    render(); timer = window.setInterval(() => {
+      if (stepIndex >= current().steps.length - 1) { stop(); render(); return; }
+      stepIndex += 1; render();
+    }, 1800);
+    render();
+  });
+  nodes.forEach((node) => {
+    node.addEventListener('click', () => selectNode(node.dataset.node));
+    node.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectNode(node.dataset.node); }
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (['INPUT','BUTTON','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) return;
+    if (event.key === 'ArrowRight') { stop(); next(); render(); }
+    if (event.key === 'ArrowLeft') { stop(); stepIndex = Math.max(0, stepIndex - 1); render(); }
+  });
+  const rate = document.getElementById('rate');
+  const rateOut = document.getElementById('rateOut');
+  function updateCapacity() {
+    const value = Number(rate.value);
+    rateOut.textContent = `${value.toLocaleString('en-US')}/s`;
+    document.getElementById('workerCount').textContent = Math.ceil(value / 25000).toLocaleString('en-US');
+    const fits = value <= 500000;
+    document.getElementById('budgetState').textContent = fits ? 'within 500k/s' : 'over budget';
+    document.getElementById('budgetState').style.color = fits ? 'var(--green)' : 'var(--red)';
+  }
+  rate.addEventListener('input', updateCapacity);
+  render(); updateCapacity();
+})();
+</script>
+</body>
+</html>

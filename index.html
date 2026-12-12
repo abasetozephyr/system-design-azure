@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0a0f1e" />
     <meta
       name="description"
-      content="System design walkthroughs for Azure, with three runnable labs and three interactive request flows. Every page is a static build."
+      content="System design walkthroughs for Azure, with five runnable labs and five interactive request flows. Every page is a static build."
     />
     <link
       rel="icon"
@@ -230,15 +230,15 @@
       <section class="hero">
         <div class="wrap">
           <p class="eyebrow">System design · Azure</p>
-          <h1>Six Azure systems, designed down to the lab.</h1>
+          <h1>Seven Azure systems, designed down to the lab.</h1>
           <p class="lede">
             Read the design, then change the traffic and watch the system answer. Each lab and each
             request flow below is its own page on this site, with no server behind it.
           </p>
           <ul class="facts">
-            <li><b>6</b> designs</li>
-            <li><b>4</b> runnable labs</li>
-            <li><b>4</b> interactive flows</li>
+            <li><b>7</b> designs</li>
+            <li><b>5</b> runnable labs</li>
+            <li><b>5</b> interactive flows</li>
             <li><b>0</b> servers or databases</li>
           </ul>
           <div class="links">
@@ -378,7 +378,28 @@
           </article>
 
           <article class="card">
-            <div class="card-top"><span class="num">07</span><span class="kind">Audio</span></div>
+            <div class="card-top"><span class="num">07</span><span class="kind">Lab + flow</span></div>
+            <h3>Notification system</h3>
+            <p>
+              One event to 30M phones: hybrid fan-out, consent and quiet hours, priority queues,
+              provider protection and durable, idempotent delivery with Java internals.
+            </p>
+            <p class="stats">150M users · 4B events/day · 30M broadcast/hour</p>
+            <div class="actions">
+              <a class="btn primary" href="./notification-system/">Open the lab</a>
+              <a class="btn" href="./notification-system/azure-notification-flow.html">Open the flow</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/notification-system/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">08</span><span class="kind">Audio</span></div>
             <h3>Listen to the docs</h3>
             <p>
               The design documents read aloud, one episode per chapter. Section marks, speed,
