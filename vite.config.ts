@@ -19,6 +19,7 @@ export default defineConfig({
         rideHailing: 'ride-hailing/index.html',
         counterLab: 'distributed-counter-lab/index.html',
         notificationSystem: 'notification-system/index.html',
+        licenseSwitching: 'license-switching/index.html',
         rateLimiterFlow: 'rate-limiter/azure-rate-limiter-flow.html',
         inventoryFlow: 'flash-sale-inventory/azure-inventory-flow.html',
         leaderboardFlow: 'realtime-gaming-leaderboard/azure-request-flow.html',

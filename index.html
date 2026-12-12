@@ -230,13 +230,13 @@
       <section class="hero">
         <div class="wrap">
           <p class="eyebrow">System design · Azure</p>
-          <h1>Seven Azure systems, designed down to the lab.</h1>
+          <h1>Eight systems, designed down to the lab.</h1>
           <p class="lede">
             Read the design, then change the traffic and watch the system answer. Each lab and each
             request flow below is its own page on this site, with no server behind it.
           </p>
           <ul class="facts">
-            <li><b>7</b> designs</li>
+            <li><b>8</b> designs</li>
             <li><b>5</b> runnable labs</li>
             <li><b>5</b> interactive flows</li>
             <li><b>0</b> servers or databases</li>
@@ -399,7 +399,28 @@
           </article>
 
           <article class="card">
-            <div class="card-top"><span class="num">08</span><span class="kind">Audio</span></div>
+            <div class="card-top"><span class="num">08</span><span class="kind">Java + explainer</span></div>
+            <h3>Runtime licence switching</h3>
+            <p>
+              One binary, three tiers: free, a read key and a write key, switched while the software
+              runs. A server-signed lease, a heartbeat, a per-call gate and a write that re-checks at
+              commit.
+            </p>
+            <p class="stats">3 tiers · 0 restarts · 24 h lease · 72 h grace</p>
+            <div class="actions">
+              <a class="btn primary" href="./license-switching/">Open the explainer</a>
+              <a
+                class="btn ghost"
+                href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/system-design.md"
+                target="_blank"
+                rel="noreferrer"
+                >Read the design</a
+              >
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="num">09</span><span class="kind">Audio</span></div>
             <h3>Listen to the docs</h3>
             <p>
               The design documents read aloud, one episode per chapter. Section marks, speed,

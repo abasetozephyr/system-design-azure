@@ -1,0 +1,1161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0d14" />
+    <meta
+      name="description"
+      content="A licence that changes while the software runs: free, read and full tiers, a signed lease, a heartbeat and a per-call gate. The state machine, the sequences and a playground."
+    />
+    <link rel="stylesheet" href="./site/styles.css" />
+    <title>Runtime licence switching — free, read, full</title>
+  </head>
+  <body>
+    <header class="site">
+      <div class="wrap">
+        <div class="brand">
+          <strong>Runtime licence switching</strong>
+          <span>free · read · full</span>
+        </div>
+        <div class="top-right">
+          <span class="pill" id="tierPill" data-tier="FREE">
+            <i class="dot"></i>tier <b id="pillTier">FREE</b> · <span id="pillState">unlicensed</span>
+          </span>
+          <a
+            class="pill"
+            href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/system-design.md"
+            >Design</a
+          >
+          <a
+            class="pill"
+            href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/internals.md"
+            >Internals</a
+          >
+          <a
+            class="pill"
+            href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/azure-deployment-design.md"
+            >Azure</a
+          >
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <p class="eyebrow">One binary · three tiers · no restart</p>
+        <h1>The key is entered while the software is running.</h1>
+        <p class="lede">
+          The free version needs nothing. A read key adds the read-only features, a write key adds
+          everything, and both can be added or removed while the process keeps running. The tier is
+          one immutable value in an atomic reference, published by an engine and read by a gate at the
+          moment of every call — so the next call after the switch already uses the new tier.
+        </p>
+        <ul class="facts">
+          <li><b>3</b> tiers</li>
+          <li><b>0</b> restarts</li>
+          <li><b>24 h</b> lease</li>
+          <li><b>6 h</b> heartbeat</li>
+          <li><b>72 h</b> grace, reads only</li>
+          <li><b>~1 ns</b> per gate read</li>
+        </ul>
+      </section>
+
+      <section class="chapter" id="why">
+        <div class="section-head">
+          <div>
+            <span class="num">01</span>
+            <h2>Why a restart is the wrong answer</h2>
+          </div>
+          <p>
+            A licence checked at startup gives the customer nothing until they close the product, and a
+            revoked key keeps working for as long as the process lives.
+          </p>
+        </div>
+
+        <div class="grid2">
+          <article class="card">
+            <span class="tag">Authority</span>
+            <h3>Moves slowly, on a lease</h3>
+            <p>
+              Once at activation, then once per heartbeat: the licence server looks the key up by its
+              fingerprint, decides the tier and signs an <em>Ed25519 lease</em> with a window, a
+              sequence and a revocation set.
+            </p>
+            <p class="muted small">
+              The client verifies that signature against a pinned public key before it believes
+              anything in it. A modified file, a rewriting proxy, or a licence server that swaps its
+              own keys buys nothing.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Decision</span>
+            <h3>Happens on every call, locally</h3>
+            <p>
+              A gate reads one <span class="mono">AtomicReference</span>, asks the clock what that
+              lease says now, and compares the tier against the capability's minimum. No lock, no
+              network, no allocation on the happy path.
+            </p>
+            <p class="muted small">
+              The state is derived from the lease and the clock, not stored in a field a timer must
+              update, so a missed timer cannot leave the software with a tier it no longer deserves.
+            </p>
+          </article>
+        </div>
+
+        <h3 style="margin-top: 22px">The designs that fail, and why</h3>
+        <table>
+          <thead>
+            <tr><th>Design</th><th>What breaks</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A flag in a settings file, read at startup</td>
+              <td>Nothing changes while the software runs, and the customer can edit the flag.</td>
+            </tr>
+            <tr>
+              <td>A <code>boolean fullVersion</code> set in a constructor</td>
+              <td>The same, plus every feature has to be re-wired for a restart.</td>
+            </tr>
+            <tr>
+              <td>Two builds, free and full</td>
+              <td>Two artifacts to sign, ship and patch; an upgrade is a reinstall.</td>
+            </tr>
+            <tr>
+              <td>A licence check on every feature call</td>
+              <td>A network round trip per button, and the product stops when the licence server is slow.</td>
+            </tr>
+            <tr>
+              <td>A signed licence file, checked at startup</td>
+              <td>Authentic but not revocable: a refunded key works until the file is deleted.</td>
+            </tr>
+            <tr>
+              <td>Deleting the user's data on downgrade</td>
+              <td>Destroys trust. Data belongs to the user; only capabilities are licensed.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="chapter" id="tiers">
+        <div class="section-head">
+          <div>
+            <span class="num">02</span>
+            <h2>Three tiers, one table</h2>
+          </div>
+          <p>
+            A capability carries the tier it needs. That table is the whole privilege model: one
+            ordinal comparison, in one place.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <div class="diagram">
+            <div class="matrix">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Capability</th>
+                    <th data-col="FREE">Free</th>
+                    <th data-col="READ">Read</th>
+                    <th data-col="FULL">Full</th>
+                    <th>Needs</th>
+                  </tr>
+                </thead>
+                <tbody id="matrixBody">
+                  <tr data-row="READ_BASIC">
+                    <td class="row-label">READ_BASIC</td>
+                    <td data-col="FREE">✅</td>
+                    <td data-col="READ">✅</td>
+                    <td data-col="FULL">✅</td>
+                    <td><span class="badge free">FREE</span></td>
+                  </tr>
+                  <tr data-row="READ_EXTENDED">
+                    <td class="row-label">READ_EXTENDED</td>
+                    <td data-col="FREE">—</td>
+                    <td data-col="READ">✅</td>
+                    <td data-col="FULL">✅</td>
+                    <td><span class="badge read">READ</span></td>
+                  </tr>
+                  <tr data-row="WRITE">
+                    <td class="row-label">WRITE</td>
+                    <td data-col="FREE">—</td>
+                    <td data-col="READ">—</td>
+                    <td data-col="FULL">✅</td>
+                    <td><span class="badge full">FULL</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <figcaption>
+              The playground below highlights these rows live: a green row is allowed in the tier the
+              simulated copy is in.
+            </figcaption>
+          </div>
+
+          <div class="card">
+            <h3>The two kinds of key differ by one row</h3>
+            <p>
+              A read key is not a second mechanism. It is the same signed lease with a lower tier on
+              the server's record, so the same gate, the same state machine and the same tests cover
+              both.
+            </p>
+            <p>
+              The <code class="mono">RD-</code> or <code class="mono">WR-</code> prefix is a
+              <strong>hint for the UI</strong>, never the tier. A string the customer can paste must
+              not decide a privilege: the tier comes from the server's signed answer. That is also how
+              a write key can be turned into a read key without reissuing the string.
+            </p>
+            <p class="muted small">
+              No key at all means <span class="badge free">FREE</span>. The software never asks for a
+              key to start, and it never stops working because the licence server is down.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="runtime">
+        <div class="section-head">
+          <div>
+            <span class="num">03</span>
+            <h2>The runtime model</h2>
+          </div>
+          <p>
+            One engine publishes; every gate reads. The switch is a single reference assignment, and
+            nothing above it caches the tier.
+          </p>
+        </div>
+
+        <figure class="diagram" style="margin: 0">
+          <svg viewBox="0 0 980 330" role="img" aria-label="The licence engine publishes an immutable snapshot that every gate reads">
+            <defs>
+              <marker id="a1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L10 5 L0 10 z" fill="#46608a"></path>
+              </marker>
+              <marker id="a2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L10 5 L0 10 z" fill="#48d6cf"></path>
+              </marker>
+            </defs>
+
+            <g>
+              <rect class="node-box" x="380" y="18" width="220" height="56" rx="12"></rect>
+              <text class="node-label" x="490" y="42">Licence server</text>
+              <text class="node-sub" x="490" y="60">decides the tier · signs the lease</text>
+            </g>
+
+            <g>
+              <rect class="node-box" x="50" y="130" width="230" height="80" rx="12"></rect>
+              <text class="node-label" x="165" y="158">LicenseEngine</text>
+              <text class="node-sub" x="165" y="176">one writer · verifies every lease</text>
+              <text class="node-sub" x="165" y="194">publishes one snapshot</text>
+            </g>
+
+            <g>
+              <rect class="node-box" x="380" y="130" width="220" height="80" rx="12"></rect>
+              <text class="node-label" x="490" y="158">LicenseSnapshot</text>
+              <text class="node-sub" x="490" y="176">AtomicReference · immutable</text>
+              <text class="node-sub" x="490" y="194">tier · lease · reason</text>
+            </g>
+
+            <g>
+              <rect class="node-box" x="700" y="130" width="230" height="80" rx="12"></rect>
+              <text class="node-label" x="815" y="158">LicenseGate</text>
+              <text class="node-sub" x="815" y="176">reads the snapshot · no lock</text>
+              <text class="node-sub" x="815" y="194">one comparison per call</text>
+            </g>
+
+            <g>
+              <rect class="node-box" x="50" y="252" width="110" height="48" rx="10"></rect>
+              <text class="node-sub" x="105" y="274">LeaseStore</text>
+              <text class="node-sub" x="105" y="290">fsync + rename</text>
+            </g>
+            <g>
+              <rect class="node-box" x="170" y="252" width="110" height="48" rx="10"></rect>
+              <text class="node-sub" x="225" y="274">Scheduler</text>
+              <text class="node-sub" x="225" y="290">one thread</text>
+            </g>
+            <g>
+              <rect class="node-box" x="700" y="252" width="230" height="48" rx="10"></rect>
+              <text class="node-label" x="815" y="281">Product features</text>
+            </g>
+
+            <path class="edge" d="M490 74 V130" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="490" y="106">signed lease</text>
+
+            <path class="edge" d="M280 170 H380" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="330" y="162">publish</text>
+
+            <path class="edge" d="M600 170 H700" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="650" y="162">read</text>
+
+            <path class="edge" d="M815 210 V252" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="852" y="234">allow / refuse</text>
+
+            <path class="edge" d="M165 210 V252" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="205" y="234">save</text>
+
+            <path class="edge" d="M225 252 V210" marker-end="url(#a1)"></path>
+            <text class="edge-label" x="252" y="234">arm</text>
+
+            <text class="edge-label" x="490" y="315">no gate ever reads the server, and no feature caches the tier</text>
+          </svg>
+          <figcaption>
+            Authority comes down from the server once per heartbeat. Decisions go right, from one
+            snapshot, on every call.
+          </figcaption>
+        </figure>
+
+        <div class="grid3" style="margin-top: 16px">
+          <article class="card">
+            <h3>One snapshot</h3>
+            <p>
+              The engine replaces a single immutable record. A reader takes one reference, so it can
+              never see the tier of one key beside the identity of another.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Derived state</h3>
+            <p>
+              Grace and expiry are computed from the lease window and the clock at the moment of the
+              decision. The timers only notify the UI.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Typed refusal</h3>
+            <p>
+              A refused call throws a <code class="mono">FeatureNotLicensedException</code> that says
+              what was needed, what the copy had, and which key was in force.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="chapter" id="machine">
+        <div class="section-head">
+          <div>
+            <span class="num">04</span>
+            <h2>The state machine</h2>
+          </div>
+          <p>
+            The tier says what the key bought. The state says whether that grant can still be trusted
+            right now. The gate needs both.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <figure class="diagram" style="margin: 0">
+            <svg viewBox="0 0 980 380" role="img" aria-label="The licence states and the transitions between them">
+              <defs>
+                <marker id="a3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0 0 L10 5 L0 10 z" fill="#46608a"></path>
+                </marker>
+              </defs>
+
+              <g data-state="UNLICENSED">
+                <rect class="node-box" x="40" y="150" width="150" height="64" rx="12"></rect>
+                <text class="node-label" x="115" y="176">UNLICENSED</text>
+                <text class="node-sub" x="115" y="194">free · no key</text>
+              </g>
+              <g data-state="ACTIVE">
+                <rect class="node-box" x="330" y="46" width="150" height="64" rx="12"></rect>
+                <text class="node-label" x="405" y="72">ACTIVE</text>
+                <text class="node-sub" x="405" y="90">the leased tier</text>
+              </g>
+              <g data-state="GRACE">
+                <rect class="node-box" x="330" y="238" width="150" height="64" rx="12"></rect>
+                <text class="node-label" x="405" y="264">GRACE</text>
+                <text class="node-sub" x="405" y="282">reads only</text>
+              </g>
+              <g data-state="EXPIRED">
+                <rect class="node-box" x="700" y="238" width="150" height="64" rx="12"></rect>
+                <text class="node-label" x="775" y="264">EXPIRED</text>
+                <text class="node-sub" x="775" y="282">free · window over</text>
+              </g>
+              <g data-state="REVOKED">
+                <rect class="node-box" x="700" y="46" width="150" height="64" rx="12"></rect>
+                <text class="node-label" x="775" y="72">REVOKED</text>
+                <text class="node-sub" x="775" y="90">free · server said no</text>
+              </g>
+
+              <path class="edge" data-from="UNLICENSED" data-to="ACTIVE" d="M190 170 C250 170 270 78 330 78" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="252" y="112">a signed lease</text>
+
+              <path class="edge" data-from="ACTIVE" data-to="UNLICENSED" d="M330 96 C270 96 250 186 190 186" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="250" y="212">remove · clock</text>
+
+              <path class="edge" data-from="ACTIVE" data-to="GRACE" d="M405 110 V238" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="452" y="178">leaseUntil</text>
+
+              <path class="edge" data-from="GRACE" data-to="EXPIRED" d="M480 270 H700" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="590" y="262">graceUntil</text>
+
+              <path class="edge" data-from="GRACE" data-to="ACTIVE" d="M448 238 C470 200 480 150 470 110" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="512" y="196">heartbeat</text>
+
+              <path class="edge" data-from="ACTIVE" data-to="REVOKED" d="M480 78 H700" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="590" y="70">403 REVOKED</text>
+
+              <path class="edge" data-from="EXPIRED" data-to="ACTIVE" d="M775 238 C775 170 600 120 480 90" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="700" y="170">heartbeat</text>
+
+              <path class="edge" data-from="REVOKED" data-to="ACTIVE" d="M775 110 V238" marker-end="url(#a3)"></path>
+              <text class="edge-label" x="820" y="178">a new key</text>
+
+              <text class="edge-label" x="490" y="352">every state except ACTIVE is a free version, and every one of them is reached without a restart</text>
+            </svg>
+            <figcaption>
+              A node lights up with the playground's state. Grace keeps reads at the leased tier and
+              blocks writes; everything else is the free version.
+            </figcaption>
+          </figure>
+
+          <div class="card">
+            <table>
+              <thead><tr><th>State</th><th>Effective tier</th></tr></thead>
+              <tbody>
+                <tr><td>UNLICENSED</td><td><span class="badge free">FREE</span></td></tr>
+                <tr><td>ACTIVE</td><td>the leased tier</td></tr>
+                <tr><td>GRACE</td><td><span class="badge read">READ</span> if the tier was full, else the leased tier</td></tr>
+                <tr><td>EXPIRED</td><td><span class="badge free">FREE</span></td></tr>
+                <tr><td>REVOKED</td><td><span class="badge free">FREE</span></td></tr>
+              </tbody>
+            </table>
+            <p class="muted small" style="margin-top: 12px">
+              Grace exists for a network outage, not as a trial. A read still works, so a document is
+              never locked away from its owner by bad hotel Wi-Fi; a write stops, because a write is
+              the operation a refunded key most needs to stop.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="added">
+        <div class="section-head">
+          <div>
+            <span class="num">05</span>
+            <h2>A key is added, with no restart</h2>
+          </div>
+          <p>
+            One transition, one publication. The next gated call reads the new snapshot, which is the
+            whole reason nothing has to restart.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <figure class="diagram" style="margin: 0">
+            <svg viewBox="0 0 980 300" role="img" aria-label="The sequence of adding a key">
+              <defs>
+                <marker id="a4" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0 0 L10 5 L0 10 z" fill="#46608a"></path>
+                </marker>
+              </defs>
+              <line class="lifeline" x1="90" y1="44" x2="90" y2="286"></line>
+              <line class="lifeline" x1="330" y1="44" x2="330" y2="286"></line>
+              <line class="lifeline" x1="610" y1="44" x2="610" y2="286"></line>
+              <line class="lifeline" x1="860" y1="44" x2="860" y2="286"></line>
+              <rect class="lifeline-box" x="40" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="280" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="560" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="810" y="10" width="100" height="30" rx="8"></rect>
+              <text class="lifeline-name" x="90" y="30">You</text>
+              <text class="lifeline-name" x="330" y="30">Engine</text>
+              <text class="lifeline-name" x="610" y="30">Server</text>
+              <text class="lifeline-name" x="860" y="30">Store</text>
+
+              <g data-seq="1" data-step="1">
+                <path class="msg" d="M90 70 H322" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="110" y="64">type WR-…</text>
+              </g>
+              <g data-seq="1" data-step="2">
+                <path class="msg" d="M330 96 C380 96 380 116 334 116" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="396" y="112">parse · fingerprint</text>
+              </g>
+              <g data-seq="1" data-step="3">
+                <path class="msg" d="M330 142 H602" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="360" y="136">POST /v1/activate</text>
+              </g>
+              <g data-seq="1" data-step="4">
+                <path class="msg" d="M610 168 C660 168 660 188 614 188" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="676" y="184">look up · sign</text>
+              </g>
+              <g data-seq="1" data-step="5">
+                <path class="msg" d="M610 214 H338" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="380" y="208">signed lease</text>
+              </g>
+              <g data-seq="1" data-step="6">
+                <path class="msg" d="M330 240 C380 240 380 260 334 260" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="396" y="256">verify · sequence</text>
+              </g>
+              <g data-seq="1" data-step="7">
+                <path class="msg" d="M334 282 H852" marker-end="url(#a4)"></path>
+                <text class="msg-label" x="470" y="276">publish · save (fsync)</text>
+              </g>
+              <text class="step-num" x="20" y="74">1</text>
+              <text class="step-num" x="20" y="100">2</text>
+              <text class="step-num" x="20" y="126">3</text>
+              <text class="step-num" x="20" y="152">4</text>
+              <text class="step-num" x="20" y="178">5</text>
+              <text class="step-num" x="20" y="204">6</text>
+              <text class="step-num" x="20" y="230">7</text>
+            </svg>
+            <figcaption>The signature is verified before the tier is published, never after.</figcaption>
+          </figure>
+
+          <div class="card">
+            <div class="controls" style="margin-bottom: 12px">
+              <button type="button" id="seq1Prev" class="ghost">Prev</button>
+              <button type="button" id="seq1Play" class="primary" aria-pressed="false">Play</button>
+              <button type="button" id="seq1Next">Next</button>
+              <span class="pill" id="seq1Count">1 / 7</span>
+            </div>
+            <ol class="steps" id="seq1Steps"></ol>
+            <p class="muted small" style="margin-top: 12px">
+              The lease is written after it is verified, so a crash leaves the previous lease or the
+              new one, and the timers are armed after that, so a crash before the write costs one
+              heartbeat and nothing else.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="removed">
+        <div class="section-head">
+          <div>
+            <span class="num">06</span>
+            <h2>Removed, revoked, expired</h2>
+          </div>
+          <p>
+            Three ways down, one exit: clear the store, cancel the timers, publish the free tier, tell
+            the listeners.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <figure class="diagram" style="margin: 0">
+            <svg viewBox="0 0 980 280" role="img" aria-label="The sequence of removing or losing a key">
+              <defs>
+                <marker id="a5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0 0 L10 5 L0 10 z" fill="#46608a"></path>
+                </marker>
+              </defs>
+              <line class="lifeline" x1="90" y1="44" x2="90" y2="266"></line>
+              <line class="lifeline" x1="330" y1="44" x2="330" y2="266"></line>
+              <line class="lifeline" x1="610" y1="44" x2="610" y2="266"></line>
+              <line class="lifeline" x1="860" y1="44" x2="860" y2="266"></line>
+              <rect class="lifeline-box" x="40" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="280" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="560" y="10" width="100" height="30" rx="8"></rect>
+              <rect class="lifeline-box" x="810" y="10" width="100" height="30" rx="8"></rect>
+              <text class="lifeline-name" x="90" y="30">You</text>
+              <text class="lifeline-name" x="330" y="30">Engine</text>
+              <text class="lifeline-name" x="610" y="30">Store</text>
+              <text class="lifeline-name" x="860" y="30">Server</text>
+
+              <g data-seq="2" data-step="1">
+                <path class="msg" d="M90 70 H322" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="110" y="64">remove · or 403</text>
+              </g>
+              <g data-seq="2" data-step="2">
+                <path class="msg" d="M330 96 C380 96 380 116 334 116" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="396" y="112">publish FREE</text>
+              </g>
+              <g data-seq="2" data-step="3">
+                <path class="msg" d="M334 142 H602" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="380" y="136">clear the lease</text>
+              </g>
+              <g data-seq="2" data-step="4">
+                <path class="msg" d="M330 168 C380 168 380 188 334 188" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="396" y="184">cancel the timers</text>
+              </g>
+              <g data-seq="2" data-step="5">
+                <path class="msg" d="M338 214 H852" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="470" y="208">release the seat (background)</text>
+              </g>
+              <g data-seq="2" data-step="6">
+                <path class="msg" d="M322 244 H98" marker-end="url(#a5)"></path>
+                <text class="msg-label" x="150" y="238">the next call is refused</text>
+              </g>
+              <text class="step-num" x="20" y="74">1</text>
+              <text class="step-num" x="20" y="100">2</text>
+              <text class="step-num" x="20" y="126">3</text>
+              <text class="step-num" x="20" y="152">4</text>
+              <text class="step-num" x="20" y="178">5</text>
+              <text class="step-num" x="20" y="204">6</text>
+            </svg>
+            <figcaption>
+              The local tier changes first; the server hears about it later, in the background.
+            </figcaption>
+          </figure>
+
+          <div class="card">
+            <div class="controls" style="margin-bottom: 12px">
+              <button type="button" id="seq2Prev" class="ghost">Prev</button>
+              <button type="button" id="seq2Play" class="primary" aria-pressed="false">Play</button>
+              <button type="button" id="seq2Next">Next</button>
+              <span class="pill" id="seq2Count">1 / 6</span>
+            </div>
+            <ol class="steps" id="seq2Steps"></ol>
+            <p class="muted small" style="margin-top: 12px">
+              A copy that is offline cannot hear a revocation, so its lease and then its grace are
+              what bound it. Nothing else can, which is why the windows are a product decision with a
+              number attached.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="lease">
+        <div class="section-head">
+          <div>
+            <span class="num">07</span>
+            <h2>The lease, grace and the clock</h2>
+          </div>
+          <p>
+            Twenty-four hours of lease, six-hour heartbeats with jitter, seventy-two hours of grace
+            after it. Move the simulated clock and watch the tier fall.
+          </p>
+        </div>
+
+        <div class="card timeline-card">
+          <figure class="diagram" style="margin: 0">
+            <svg viewBox="0 0 980 168" role="img" aria-label="The lease and grace windows with the current time">
+              <rect x="60" y="64" width="140" height="26" rx="6" fill="#1a2440"></rect>
+              <rect x="200" y="64" width="150" height="26" rx="6" fill="#123b3a"></rect>
+              <rect x="350" y="64" width="450" height="26" rx="6" fill="#1b2a4d"></rect>
+              <rect x="800" y="64" width="120" height="26" rx="6" fill="#2a1a26"></rect>
+
+              <text class="node-sub" x="130" y="82">before the key</text>
+              <text class="node-sub" x="275" y="82">lease · active</text>
+              <text class="node-sub" x="575" y="82">grace · reads only</text>
+              <text class="node-sub" x="860" y="82">free</text>
+
+              <line x1="350" y1="52" x2="350" y2="104" stroke="#46608a" stroke-width="1.4" stroke-dasharray="3 4"></line>
+              <line x1="800" y1="52" x2="800" y2="104" stroke="#46608a" stroke-width="1.4" stroke-dasharray="3 4"></line>
+
+              <text class="edge-label" x="350" y="44">leaseUntil · 24 h</text>
+              <text class="edge-label" x="800" y="44">graceUntil · 96 h</text>
+
+              <g id="tlNowGroup">
+                <line id="tlNowLine" x1="200" y1="46" x2="200" y2="112" stroke="#48d6cf" stroke-width="2.2"></line>
+                <circle id="tlNowDot" cx="200" cy="77" r="5" fill="#48d6cf"></circle>
+                <text class="msg-label lit" id="tlNowLabel" x="200" y="132" style="text-anchor: middle">now</text>
+              </g>
+
+              <text class="edge-label" x="490" y="156" id="tlReadout">0 h · tier FREE · unlicensed</text>
+            </svg>
+          </figure>
+
+          <div class="controls">
+            <button type="button" data-advance="1">Advance 1 h</button>
+            <button type="button" data-advance="6">Advance 6 h (a heartbeat)</button>
+            <button type="button" data-advance="19">Advance 19 h (past the lease)</button>
+            <button type="button" data-advance="72">Advance 72 h (past grace)</button>
+            <button type="button" id="leaseBeat">Run a heartbeat</button>
+          </div>
+          <div class="timeline-legend">
+            <span><i class="swatch" style="--k:#123b3a"></i>Active: the leased tier</span>
+            <span><i class="swatch" style="--k:#1b2a4d"></i>Grace: reads at that tier, no writes</span>
+            <span><i class="swatch" style="--k:#2a1a26"></i>Free</span>
+            <span><i class="swatch" style="--k:#48d6cf"></i>The simulated clock</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="playground">
+        <div class="section-head">
+          <div>
+            <span class="num">08</span>
+            <h2>Playground: switch it, don't restart it</h2>
+          </div>
+          <p>
+            The same state machine and the same capability table as the Java, in the browser. The
+            process never restarts; only the snapshot changes.
+          </p>
+        </div>
+
+        <div class="playground">
+          <div class="card">
+            <div class="controls">
+              <button type="button" class="primary" id="addRead">Add a read key</button>
+              <button type="button" class="primary" id="addWrite">Add a write key</button>
+              <button type="button" id="addRevoked">Add a revoked key</button>
+              <button type="button" class="warn" id="removeKey">Remove the key</button>
+              <button type="button" id="beat">Heartbeat</button>
+              <button type="button" id="toggleNet" aria-pressed="false">Network: up</button>
+              <button type="button" class="warn" id="revoke">Revoke on the server</button>
+              <button type="button" class="warn" id="rollback">Roll the clock back 6 min</button>
+              <button type="button" id="prepareWrite">Prepare a write</button>
+              <button type="button" class="primary" id="commitWrite" disabled>Commit the write</button>
+              <button type="button" class="ghost" id="resetDemo">Reset</button>
+            </div>
+
+            <div class="gates" id="gates">
+              <div class="gate" data-gate="READ_BASIC">
+                <span class="cap">READ_BASIC</span>
+                <span class="need">needs FREE</span>
+                <span class="result">allowed</span>
+              </div>
+              <div class="gate" data-gate="READ_EXTENDED">
+                <span class="cap">READ_EXTENDED</span>
+                <span class="need">needs READ</span>
+                <span class="result">refused</span>
+              </div>
+              <div class="gate" data-gate="WRITE">
+                <span class="cap">WRITE</span>
+                <span class="need">needs FULL</span>
+                <span class="result">refused</span>
+              </div>
+            </div>
+
+            <ul class="log" id="log" aria-live="polite"></ul>
+          </div>
+
+          <div class="card">
+            <dl class="snapshot">
+              <dt>Tier</dt><dd id="snapTier">FREE</dd>
+              <dt>Effective</dt><dd id="snapEffective">FREE</dd>
+              <dt>State</dt><dd id="snapState">UNLICENSED</dd>
+              <dt>Key</dt><dd id="snapKey">no key</dd>
+              <dt>Lease until</dt><dd id="snapLease">—</dd>
+              <dt>Grace until</dt><dd id="snapGrace">—</dd>
+              <dt>Sequence</dt><dd id="snapSeq">—</dd>
+              <dt>Reason</dt><dd id="snapReason">started with no key</dd>
+              <dt>Process</dt><dd>one process · started once</dd>
+              <dt>Simulated</dt><dd id="snapClock">0 h 00 m</dd>
+            </dl>
+
+            <p class="small muted" id="draftState" style="margin-top: 12px">no draft prepared</p>
+
+            <p class="muted small" style="margin-top: 14px">
+              The write key is the one that hurts to lose: prepare a write, remove the key, then
+              commit. The commit re-checks, refuses, and the draft stays.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="structures">
+        <div class="section-head">
+          <div>
+            <span class="num">09</span>
+            <h2>Data structures and the cost of a check</h2>
+          </div>
+          <p>
+            Everything on the hot path is nanoseconds and lock-free; everything expensive happens on
+            the rare path.
+          </p>
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>Operation</th><th>Structure</th><th>Cost</th><th>Frequency</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Read the current licence</td><td><code>AtomicReference.get</code></td><td>~1 ns</td><td>every gated call</td></tr>
+            <tr><td>Decide a capability</td><td>ordinal comparison</td><td>~1 ns</td><td>every gated call</td></tr>
+            <tr><td>Derive the state</td><td>two <code>Instant</code> comparisons</td><td>~2 ns</td><td>every gated call</td></tr>
+            <tr><td>Check a write at commit</td><td>one more read and compare</td><td>~5 ns</td><td>every write</td></tr>
+            <tr><td>Publish a switch</td><td>allocate a record, one <code>set</code></td><td>~20 ns</td><td>once per switch</td></tr>
+            <tr><td>Reject a replayed lease</td><td><code>ConcurrentHashMap</code> per key</td><td>~30 ns</td><td>once per adoption</td></tr>
+            <tr><td>Verify a lease</td><td>Ed25519 over the canonical bytes</td><td>tens of µs</td><td>once per adoption</td></tr>
+            <tr><td>Save a lease</td><td>temp file, <code>force</code>, atomic rename</td><td>~1 ms</td><td>once per adoption</td></tr>
+          </tbody>
+        </table>
+
+        <div class="grid3" style="margin-top: 16px">
+          <article class="card">
+            <h3>Why a snapshot</h3>
+            <p>
+              A set of mutable fields needs a lock to change together. One immutable record can be
+              replaced with one reference assignment, and a reader can take it without any lock.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Why a per-key sequence</h3>
+            <p>
+              A replayed answer is a real, signed lease; only freshness separates it from a live one.
+              A global counter would reject a new key after a server restart, so the guard is per key.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Why the state is derived</h3>
+            <p>
+              A stored state has to be moved by a timer, and a timer can fire late or not at all. A
+              derived state is right the first time anyone looks, which is what an expiry needs.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="chapter" id="patterns">
+        <div class="section-head">
+          <div>
+            <span class="num">10</span>
+            <h2>Patterns and principles</h2>
+          </div>
+          <p>
+            The mechanism is small because each pattern does one job, and each job is one class.
+          </p>
+        </div>
+
+        <div class="grid2">
+          <article class="card">
+            <span class="tag">State</span>
+            <h3>The engine is the state machine</h3>
+            <p>
+              <code>LicenseEngine</code> moves between <code>UNLICENSED</code>, <code>ACTIVE</code>,
+              <code>GRACE</code>, <code>EXPIRED</code> and <code>REVOKED</code>; the transitions are
+              the only methods that publish.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Decorator</span>
+            <h3>One wrapper gates every feature</h3>
+            <p>
+              <code>LicensedDocuments</code> has the same interface as the core and adds the check.
+              Because the application is wired with the decorator, a new feature cannot forget it.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Strategy · Proxy</span>
+            <h3>The transport is a seam</h3>
+            <p>
+              <code>LicenseClient</code> has an in-process implementation and an HTTP proxy, so the
+              engine is tested with no socket and the demo runs with no network.
+            </p>
+          </article>
+          <article class="card">
+            <span class="tag">Observer · Command</span>
+            <h3>Told once, committed once</h3>
+            <p>
+              A <code>TierListener</code> hears about a switch without polling; a
+              <code>WriteTicket</code> carries its authority to the commit and re-checks it there.
+            </p>
+          </article>
+        </div>
+
+        <table style="margin-top: 16px">
+          <thead><tr><th>Principle</th><th>Where it shows</th></tr></thead>
+          <tbody>
+            <tr><td>Single responsibility</td><td><code>LicenseIssuer</code> decides and signs; <code>LicenseGate</code> only checks; <code>LeaseStore</code> only persists.</td></tr>
+            <tr><td>Open/closed</td><td>A new capability is one enum constant; the engine and the gate do not change.</td></tr>
+            <tr><td>Dependency inversion</td><td>The engine depends on <code>LicenseClient</code>, <code>Clock</code> and <code>LeaseStore</code>, never on HTTP or <code>Instant.now()</code>.</td></tr>
+            <tr><td>Immutability</td><td><code>Lease</code>, <code>LicenseSnapshot</code>, <code>ParsedKey</code> and <code>StoredKey</code> are values, validated once and safe to share.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="chapter" id="corners">
+        <div class="section-head">
+          <div>
+            <span class="num">11</span>
+            <h2>The corner cases</h2>
+          </div>
+          <p>
+            These are the ones a design that looks correct is quietly wrong about, and each one has a
+            test in the repository.
+          </p>
+        </div>
+
+        <table>
+          <thead><tr><th>Situation</th><th>What happens</th></tr></thead>
+          <tbody>
+            <tr><td>A key removed during a write</td><td>The commit re-checks and refuses; the draft is kept.</td></tr>
+            <tr><td>A key swapped during a read</td><td>The read took one snapshot, so it sees one whole tier.</td></tr>
+            <tr><td>The same key entered twice</td><td>Idempotent: same identity, a newer sequence, the same tier.</td></tr>
+            <tr><td>A replayed lease</td><td>Signed but older, so the per-key sequence rejects it.</td></tr>
+            <tr><td>A revoked key in a cached lease</td><td>The next signed lease, or the server's <code>403</code>, drops it.</td></tr>
+            <tr><td>The network is down</td><td>The lease, then grace for reads, then free. No flicker on one failure.</td></tr>
+            <tr><td>The clock is rolled back</td><td>The guarded clock's floor catches it; the copy is free until the clock is right.</td></tr>
+            <tr><td>A tampered lease file</td><td>The signature fails and the file is discarded; the copy is free.</td></tr>
+            <tr><td>A downgrade</td><td>Data is never deleted; only write capabilities are blocked.</td></tr>
+            <tr><td>Two activations racing</td><td>Serialized by the single writer; the last applied wins whole.</td></tr>
+            <tr><td>A listener that throws</td><td>Logged, the next listener still runs, the switch still happened.</td></tr>
+            <tr><td>A crash before the lease is saved</td><td>The old lease or none; one heartbeat recovers.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="chapter" id="scale">
+        <div class="section-head">
+          <div>
+            <span class="num">12</span>
+            <h2>Ten million copies</h2>
+          </div>
+          <p>
+            The licence service is a rounding error next to the product it licenses — if the numbers
+            are chosen rather than assumed.
+          </p>
+        </div>
+
+        <div class="numbers">
+          <div class="number">
+            <b>463/s</b>
+            <span>heartbeats, average</span>
+            <small>10M copies ÷ 21,600 s. A 10% jitter window keeps the Monday wave flat.</small>
+          </div>
+          <div class="number">
+            <b>1.2/s</b>
+            <span>activations, average</span>
+            <small>1% of the base re-entering a key per day. The rare path really is rare.</small>
+          </div>
+          <div class="number">
+            <b>2 GB</b>
+            <span>the whole key store</span>
+            <small>10M rows at ~200 bytes, a point read by fingerprint, not a big database.</small>
+          </div>
+          <div class="number">
+            <b>96 h</b>
+            <span>of failure budget</span>
+            <small>24 h of lease plus 72 h of grace before anything is lost but free features.</small>
+          </div>
+        </div>
+
+        <div class="grid2" style="margin-top: 16px">
+          <article class="card">
+            <h3>What scales, and how</h3>
+            <p>
+              A stateless service behind a load balancer, any region answering any heartbeat, a
+              read-through cache in front of the key store, per-key rate limits at the edge, and a
+              jittered backoff so a retry storm is a slope rather than a wall.
+            </p>
+            <p class="muted small">
+              The lease is signed by a key every copy already pins, so a renewal in the nearest region
+              works everywhere. The key store is the replicated authority.
+            </p>
+          </article>
+          <article class="card">
+            <h3>The number that decides the design</h3>
+            <p>
+              Ed25519 signing is tens of microseconds, so 463 leases a second is a few percent of one
+              core — but an HSM call is not. At peak, either ask the HSM once per heartbeat, or sign on
+              the fleet with short-lived keys issued by the HSM and keep the pins in the client.
+            </p>
+            <p class="muted small">
+              The demo carries the whole revocation set in the lease, which is fine for six keys and
+              impossible for a million. At scale the lease carries a version, and the heartbeat decides
+              the client's own revocation.
+            </p>
+          </article>
+        </div>
+
+        <p class="small muted" style="margin-top: 12px">
+          The Azure component choices, the signing arrangement, the sizing and the runbooks are in
+          <a href="#azure">On Azure</a> below, and in the full deployment design.
+        </p>
+      </section>
+
+      <section class="chapter" id="azure">
+        <div class="section-head">
+          <div>
+            <span class="num">13</span>
+            <h2>On Azure: the components for millions</h2>
+          </div>
+          <p>
+            Ten million copies at 463 heartbeats a second is a small, boring, multi-region endpoint —
+            but only if the signing arrangement and the edge are chosen on purpose.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <div class="card">
+            <h3>The reference topology</h3>
+            <pre><code>copies (10M) ── HTTPS, pinned key ──▶ Front Door Premium + WAF
+                                        │ per-key limit · CDN cache
+        ┌───────────────────────────────┴──────────────────────────┐
+      Region A                                                Region B
+  Container Apps (issuer)                          Container Apps (issuer)
+    ├── Azure SQL  ──── read replica ─────────────▶   Azure SQL
+    ├── Managed Redis                                Managed Redis
+    └── Key Vault Managed HSM  ◀── root key ──▶      Key Vault Managed HSM
+        │                                                        │
+        └─────────── Event Hubs ──▶ Log Analytics ◀────────────────┘</code></pre>
+            <p class="muted small">
+              Any region answers any heartbeat, because every copy pins the root key and the lease is
+              signed by a fleet key it certifies. Revocation is the only write, and it only ever sets
+              a flag to true.
+            </p>
+          </div>
+
+          <div class="card">
+            <h3>If you are choosing today</h3>
+            <ol class="small" style="margin: 0; padding-left: 20px; display: grid; gap: 6px">
+              <li>Front Door Premium + WAF for the global edge, TLS and per-key limits.</li>
+              <li>Container Apps for the issuer, minimum 3 replicas across zones.</li>
+              <li>Azure SQL Business Critical, zone-redundant, for 2 GB of key rows — or Cosmos DB if
+                revocation needs multi-region writes.</li>
+              <li>Azure Managed Redis for the key cache and the revocation version.</li>
+              <li>Key Vault Managed HSM for the root, with a short-lived fleet key per region.</li>
+              <li>Event Hubs and Log Analytics for every activation, refusal and revocation.</li>
+              <li>Managed identity, private endpoints and Bicep, from the first environment.</li>
+            </ol>
+          </div>
+        </div>
+
+        <table style="margin-top: 16px">
+          <thead><tr><th>Concern</th><th>Azure service</th><th>Why, and the boundary</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Global edge</td>
+              <td>Front Door Premium + WAF</td>
+              <td>TLS at the edge, health-based origin routing and per-key limits. An edge policy error can block every region, so keep it versioned.</td>
+            </tr>
+            <tr>
+              <td>Issuer</td>
+              <td>Container Apps</td>
+              <td>Stateless, 3 replicas minimum for zone spread, scale on concurrent requests. No sticky sessions: any replica can answer any heartbeat.</td>
+            </tr>
+            <tr>
+              <td>Key store</td>
+              <td>Azure SQL, or Cosmos DB</td>
+              <td>Point reads by fingerprint, no scans on the request path. The 2 GB table fits in the buffer pool; a read replica covers the paired region.</td>
+            </tr>
+            <tr>
+              <td>Cache</td>
+              <td>Azure Managed Redis</td>
+              <td>Key rows and the revocation version. A miss falls back to SQL; the cache never decides a revocation alone.</td>
+            </tr>
+            <tr>
+              <td>Signing</td>
+              <td>Key Vault Managed HSM</td>
+              <td>The HSM signs a per-region fleet key once a day; the issuer signs 463 leases a second locally. The HSM is not on the heartbeat path.</td>
+            </tr>
+            <tr>
+              <td>Admin</td>
+              <td>API Management, admin plane only</td>
+              <td>Products, keys and approvals for issuing and revoking. Not in front of the heartbeat: at 463–67,000 requests a second a hop is a cost with no gain.</td>
+            </tr>
+            <tr>
+              <td>Audit and telemetry</td>
+              <td>Event Hubs, Log Analytics, Workbooks</td>
+              <td>Every activation, refusal and revocation is an event, off the request path. A dashboard reads outcomes by reason, not per key.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="grid2" style="margin-top: 16px; align-items: start">
+          <div class="card">
+            <h3>The decision that matters: signing</h3>
+            <p class="small muted">
+              Ed25519 signing is tens of microseconds; an HSM call is a hop, a price and a throughput
+              ceiling. At 463 leases a second, and 67,000 in a storm, the arrangement decides the design.
+            </p>
+            <table>
+              <thead><tr><th>Arrangement</th><th>What it costs</th></tr></thead>
+              <tbody>
+                <tr><td>HSM per lease</td><td>One HSM operation per heartbeat; the HSM becomes a shared dependency at peak.</td></tr>
+                <tr><td>Fleet key <span class="badge full">chosen</span></td><td>HSM signs a key pair once a day; a leaked fleet key signs only until its certificate expires.</td></tr>
+                <tr><td>One long-lived key in memory</td><td>One leak is permanent; the pin needs a software update. Never in production.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card">
+            <h3>Planning figures to validate</h3>
+            <table>
+              <thead><tr><th>Component</th><th>Figure</th></tr></thead>
+              <tbody>
+                <tr><td>Issuer replicas</td><td>3 min, 6–8 at 2,000/s, max 40 — at 300–500 rps per 1 vCPU</td></tr>
+                <tr><td>Storm cap at the edge</td><td>~5,000/s against 67,000/s unthrottled</td></tr>
+                <tr><td>SQL</td><td>4–8 vCores, 2 GB working set, zone-redundant, a read replica</td></tr>
+                <tr><td>Redis</td><td>2 GB working set, zone-redundant</td></tr>
+                <tr><td>HSM operations</td><td>about two a day, one per region</td></tr>
+                <tr><td>Front Door</td><td>67,000/s absorbed, over 99% cache hits on the list</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p class="card muted small" style="margin-top: 16px">
+          <b>The trade-off to remember:</b> an outage of this service must cost a renewal, never a
+          document. Two regions keep signing, the client holds a 24-hour lease and 72 hours of read-only
+          grace, and a revocation only ever sets a flag to true — so the failure direction is "too
+          generous for a few seconds", which the lease already bounds. The full deployment design, with
+          the failure table, the runbooks, the Well-Architected review and the cost model, is
+          <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/azure-deployment-design.md">azure-deployment-design.md</a>.
+        </p>
+      </section>
+
+      <section class="chapter" id="java">
+        <div class="section-head">
+          <div>
+            <span class="num">14</span>
+            <h2>The Java, and how to run it</h2>
+          </div>
+          <p>
+            Java 17, no dependency, no build tool. The mechanism is the whole folder.
+          </p>
+        </div>
+
+        <div class="grid2" style="align-items: start">
+          <div class="card">
+            <h3>Build and try it</h3>
+            <pre><code><span class="c"># compile</span>
+javac --release 17 -d out $(find src -name '*.java')
+
+<span class="c"># the whole life cycle, on a manual clock</span>
+java -cp out licensing.demo.RuntimeSwitchDemo
+
+<span class="c"># the checks</span>
+java -cp out licensing.test.LicenseTestMain
+
+<span class="c"># the server, and the software that talks to it</span>
+java -cp out licensing.server.LicenseServer 8080
+java -cp out licensing.demo.LicenseConsole</code></pre>
+            <p class="muted small">
+              The demo prints every tier change as it happens, including a revocation in the middle of
+              a write and a rolled-back clock.
+            </p>
+          </div>
+
+          <div class="card">
+            <h3>The core of it</h3>
+            <pre><code><span class="c">// the whole switch</span>
+current.set(snapshot);
+
+<span class="c">// the whole decision, on every call</span>
+LicenseSnapshot snapshot = engine.snapshot();
+Instant now = engine.clock().now();
+if (!snapshot.allows(capability, now)) {
+    throw new FeatureNotLicensedException(capability, snapshot, now);
+}
+
+<span class="c">// a write checks twice: entry and commit</span>
+WriteTicket ticket = gate.beginWrite();
+prepare();
+ticket.commit(() -> repository.save(draft));</code></pre>
+            <p class="muted small">
+              Read <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/internals.md">internals.md</a>
+              for the classes, the costs and the patterns; the design doc has the scale and the
+              operations story.
+            </p>
+          </div>
+        </div>
+
+        <p class="note card" style="margin-top: 16px">
+          <b>The page is a simulation.</b> It runs the same state machine, the same capability table
+          and the same window arithmetic in browser JavaScript, so it works offline. It does not call
+          the Java service; the Java is in
+          <a href="https://github.com/abasetozephyr/system-design-azure/tree/main/license-switching/src/licensing">src/licensing</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site">
+      <div class="wrap">
+        <span>Runtime licence switching — free, read and full tiers, without a restart.</span>
+        <span>
+          <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/README.md">README</a>
+          ·
+          <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/system-design.md">Design</a>
+          ·
+          <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/internals.md">Internals</a>
+          ·
+          <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/license-switching/azure-deployment-design.md">Azure deployment</a>
+        </span>
+      </div>
+    </footer>
+
+    <script type="module" src="./site/app.js"></script>
+  </body>
+</html>
