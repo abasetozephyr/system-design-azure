@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0d14">
+<meta name="description" content="Interactive food-delivery request flow: place order, dinner-rush dispatch, restaurant rejection, courier decline, live tracking and regional failover — with a capacity what-if.">
+<title>Azure food delivery flow — 500M users</title>
+<style>
+  :root{color-scheme:dark;--bg:#0a0d14;--bg2:#0e1422;--panel:#111a2a;--panel2:#162238;--line:#283852;--text:#e7eefb;--muted:#9aabc4;--dim:#697d9d;--cyan:#48d6cf;--blue:#72aaff;--violet:#b89aff;--amber:#f5b84c;--green:#5cdb91;--red:#ff7d86;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  *{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;min-height:100vh;background:radial-gradient(1100px 650px at 70% -15%,#172441 0%,var(--bg) 62%);color:var(--text);font:14px/1.5 var(--sans)}
+  button,a,input{font:inherit;color:inherit}a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
+  button{border:1px solid var(--line);border-radius:9px;background:var(--panel2);padding:7px 10px;cursor:pointer}button:hover{border-color:var(--cyan);background:#1b2a43}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(10,13,20,.88);backdrop-filter:blur(10px)}
+  .brand{display:flex;align-items:baseline;gap:10px}.brand strong{font-size:15px;letter-spacing:-.02em}.brand span{font-size:12px;color:var(--muted)}
+  .toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.toolbar button{font-size:12px}.toolbar .primary{border-color:#8a6a1d;background:#3a2c10;color:#ffe9bd}.toolbar .play-state{min-width:50px;text-align:center;color:var(--muted);font:11px var(--mono)}
+  .app{flex:1;min-height:0;display:grid;grid-template-columns:230px minmax(350px,1fr) 326px}
+  aside{min-height:0;overflow:auto;background:rgba(14,20,34,.76)}#scenarios{border-right:1px solid var(--line);padding:16px 12px}#details{border-left:1px solid var(--line);padding:16px 14px 26px}
+  .eyebrow{margin:0 0 7px;color:var(--dim);font:600 10px var(--mono);letter-spacing:.14em;text-transform:uppercase}h2{font-size:14px;line-height:1.3;margin:0 0 8px}h3{font-size:13px;margin:0 0 7px}
+  .intro{margin:0 0 14px;color:var(--muted);font-size:12px}.scenario{display:block;width:100%;text-align:left;margin:0 0 6px;padding:9px 10px;background:transparent;border-color:transparent}
+  .scenario strong{display:block;font-size:12px}.scenario span{display:block;margin-top:2px;color:var(--muted);font-size:10.5px;line-height:1.35}.scenario.active{background:var(--panel2);border-color:#8a6a1d}
+  .legend{display:grid;gap:6px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}.legend span{display:flex;align-items:center;gap:8px}.swatch{width:8px;height:8px;border-radius:50%;background:var(--k);box-shadow:0 0 9px color-mix(in srgb,var(--k) 50%,transparent)}
+  .canvaswrap{position:relative;min-width:0;min-height:480px;overflow:hidden;background:radial-gradient(ellipse at 48% 45%,rgba(32,51,77,.18),transparent 68%)}
+  svg{display:block;width:100%;height:100%;min-height:480px;touch-action:pan-x pan-y}
+  .edge{fill:none;stroke:#34445f;stroke-width:2;opacity:.52;marker-end:url(#arrow)}.edge.active{stroke:var(--amber);stroke-width:3;opacity:1;stroke-dasharray:9 7;animation:flow .9s linear infinite;marker-end:url(#arrow-active)}
+  .edge.async{stroke:#715c91}.edge.async.active{stroke:var(--violet);marker-end:url(#arrow-violet)}
+  .edge-label{fill:#788ba7;font-size:11px;text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+  .node{cursor:pointer;--node:var(--amber)}.node[data-node="caller"],.node[data-node="edge"],.node[data-node="api"]{--node:var(--blue)}
+  .node[data-node="ledger"],.node[data-node="redis"],.node[data-node="queues"]{--node:var(--violet)}
+  .node[data-node="tracking"],.node[data-node="courier"]{--node:var(--green)}
+  .node rect{fill:var(--node);fill-opacity:.1;stroke:var(--node);stroke-opacity:.55;stroke-width:1.5;rx:12;transition:fill-opacity .16s,stroke .16s}
+  .node text{fill:var(--text);font-size:13px;font-weight:650;text-anchor:middle;pointer-events:none}.node .sub{fill:#99abc4;font-size:10px;font-weight:400}
+  .node.active rect{fill-opacity:.25;stroke-opacity:1;stroke-width:2.5;filter:drop-shadow(0 0 10px var(--node))}.node.selected rect{stroke:#fff;stroke-opacity:.95}
+  .node.dim{opacity:.34}.node:focus rect{stroke:#fff;stroke-width:2.5}
+  .flow{stroke-dasharray:9 7;animation:flow .9s linear infinite}@keyframes flow{to{stroke-dashoffset:-32}}
+  .zoom-hint{position:absolute;left:12px;bottom:11px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:rgba(10,13,20,.72);color:var(--dim);font-size:10px}
+  .card{padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(17,26,42,.88);margin-bottom:12px}
+  .step-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--dim);font:11px var(--mono);margin-bottom:7px}.step-head b{color:var(--amber)}
+  #stepTitle{font-size:14px;margin:0 0 7px}#stepText{margin:0;color:#c4d1e6;font-size:12.5px;min-height:76px}
+  .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.chip{padding:3px 7px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:10px}.chip strong{color:var(--text)}
+  .node-info{font-size:12px;color:var(--muted);margin:0 0 10px}.node-info strong{color:var(--text)}
+  dl{display:grid;grid-template-columns:66px 1fr;gap:5px 9px;margin:0;font-size:11.5px}dt{color:var(--dim)}dd{margin:0;color:#c5d2e6}
+  .capacity{margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}.capacity label{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px}.capacity output{color:var(--amber);font:12px var(--mono)}
+  input[type=range]{width:100%;margin:10px 0 3px;accent-color:var(--amber)}
+  .capacity-result{display:flex;justify-content:space-between;gap:8px;margin-top:5px;color:var(--dim);font:10.5px var(--mono)}.capacity-result b{color:var(--text)}
+  .footer{padding:8px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:10.5px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.footer a{color:var(--muted)}
+  @media(max-width:1120px){.app{grid-template-columns:200px minmax(300px,1fr) 290px}}
+  @media(max-width:900px){body{height:auto;min-height:100vh}.app{grid-template-columns:1fr;grid-template-rows:auto minmax(440px,56vh) auto}.canvaswrap{order:1}.canvaswrap svg{height:56vh;min-height:440px}#scenarios{order:2;border-right:0;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:12px}.intro,#scenarios>.eyebrow,.legend{grid-column:1/-1}.scenario{margin:0}#details{order:3;border-left:0;border-top:1px solid var(--line);padding:14px}.details-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.details-grid .card{margin:0}}
+  @media(max-width:560px){header{padding:9px 11px}.brand{display:block}.brand span{display:block}.toolbar{width:100%}.toolbar button{flex:1}.app{grid-template-rows:auto minmax(360px,52vh) auto}.canvaswrap{min-height:360px}.canvaswrap svg{min-height:360px;height:52vh}#scenarios{grid-template-columns:1fr 1fr}.details-grid{grid-template-columns:1fr}.footer{font-size:10px}}
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Azure food delivery flow</strong><span>500M users · 40M orders/day · tap to door</span></div>
+  <div class="toolbar" aria-label="Flow controls">
+    <button id="restart" type="button" title="Restart this scenario">Restart</button>
+    <button id="prev" type="button" title="Previous step">Prev</button>
+    <button id="play" class="primary" type="button" aria-pressed="false">Play</button>
+    <button id="next" type="button" title="Next step">Next</button>
+    <span class="play-state" id="counter" aria-live="polite">1 / 1</span>
+  </div>
+</header>
+<div class="app">
+  <aside id="scenarios" aria-label="Scenarios">
+    <p class="eyebrow">Scenarios</p>
+    <p class="intro">Choose a path. The moving highlight follows one order through the architecture.</p>
+    <div id="scenarioList"></div>
+    <div class="legend" aria-label="Architecture legend">
+      <span><i class="swatch" style="--k:#72aaff"></i>Callers &amp; edge</span>
+      <span><i class="swatch" style="--k:#f5b84c"></i>Core order path</span>
+      <span><i class="swatch" style="--k:#b89aff"></i>Async data / queues</span>
+      <span><i class="swatch" style="--k:#5cdb91"></i>Courier &amp; tracking</span>
+    </div>
+  </aside>
+  <main class="canvaswrap" aria-label="Food delivery architecture diagram">
+    <svg id="diagram" viewBox="0 0 1180 700" role="img" aria-labelledby="diagramTitle diagramDesc" preserveAspectRatio="xMidYMid meet">
+      <title id="diagramTitle">Food delivery request flow</title>
+      <desc id="diagramDesc">Click a component for its responsibility. Choose a scenario to animate its path.</desc>
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526581"/></marker>
+        <marker id="arrow-active" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#f5b84c"/></marker>
+        <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b89aff"/></marker>
+      </defs>
+      <path class="edge" data-from="caller" data-to="edge" d="M155 125 H245"/><text class="edge-label" x="200" y="112">HTTPS</text>
+      <path class="edge" data-from="edge" data-to="api" d="M355 125 H445"/><text class="edge-label" x="400" y="112">nearest pod</text>
+      <path class="edge" data-from="api" data-to="order" d="M555 125 H645"/><text class="edge-label" x="600" y="112">place order</text>
+      <path class="edge" data-from="order" data-to="ledger" d="M700 170 V250"/><text class="edge-label" x="741" y="214">1 txn</text>
+      <path class="edge async" data-from="ledger" data-to="queues" d="M755 290 C830 320 880 330 920 310"/><text class="edge-label" x="845" y="300">outbox events</text>
+      <path class="edge async" data-from="queues" data-to="restaurant" d="M1000 250 V170"/><text class="edge-label" x="1041" y="214">ticket push</text>
+      <path class="edge" data-from="restaurant" data-to="dispatch" d="M925 125 C850 110 800 105 760 105"/><text class="edge-label" x="835" y="92">food ready</text>
+      <path class="edge" data-from="dispatch" data-to="geo" d="M700 145 C660 190 640 220 630 255"/><text class="edge-label" x="625" y="205">candidates</text>
+      <path class="edge" data-from="geo" data-to="courier" d="M575 290 H465"/><text class="edge-label" x="520" y="276">offer + lease</text>
+      <path class="edge async" data-from="courier" data-to="redis" d="M410 330 C350 420 340 470 405 500"/><text class="edge-label" x="345" y="425">GPS 4 s</text>
+      <path class="edge" data-from="redis" data-to="tracking" d="M460 535 H550"/><text class="edge-label" x="505" y="522">latest fix</text>
+      <path class="edge" data-from="tracking" data-to="caller" d="M605 535 C400 640 210 420 110 180"/><text class="edge-label" x="330" y="520">live map</text>
+      <path class="edge async" data-from="order" data-to="payment" d="M700 170 C760 250 800 380 835 425"/><text class="edge-label" x="800" y="300">authorize</text>
+      <path class="edge async" data-from="edge" data-to="region" d="M300 170 V525"/><text class="edge-label" x="341" y="355">health routing</text>
+      <path class="edge async" data-from="region" data-to="ledger" d="M355 565 C500 620 700 480 760 340"/><text class="edge-label" x="560" y="600">replicated ledger</text>
+      <path class="edge async" data-from="ledger" data-to="telemetry" d="M835 300 C880 400 900 470 925 520"/><text class="edge-label" x="920" y="420">1 s aggregates</text>
+      <g class="node" data-node="caller" tabindex="0" role="button" aria-label="Customer, restaurant and courier apps">
+        <rect x="45" y="85" width="110" height="80"/><text x="100" y="119">Customer<tspan x="100" dy="17">app</tspan><tspan class="sub" x="100" dy="16">browse · track</tspan></text>
+      </g>
+      <g class="node" data-node="edge" tabindex="0" role="button" aria-label="Front Door and WAF">
+        <rect x="245" y="85" width="110" height="80"/><text x="300" y="119">Front Door<tspan x="300" dy="17">+ WAF</tspan><tspan class="sub" x="300" dy="16">nearest pod</tspan></text>
+      </g>
+      <g class="node" data-node="api" tabindex="0" role="button" aria-label="API Management and gateway">
+        <rect x="445" y="85" width="110" height="80"/><text x="500" y="119">APIM +<tspan x="500" dy="17">gateway</tspan><tspan class="sub" x="500" dy="16">auth · idem</tspan></text>
+      </g>
+      <g class="node" data-node="order" tabindex="0" role="button" aria-label="Order service">
+        <rect x="645" y="85" width="110" height="85"/><text x="700" y="119">Order<tspan x="700" dy="17">service</tspan><tspan class="sub" x="700" dy="16">state machine</tspan></text>
+      </g>
+      <g class="node" data-node="ledger" tabindex="0" role="button" aria-label="Order ledger and transactional outbox">
+        <rect x="700" y="250" width="110" height="80"/><text x="755" y="282">Ledger<tspan x="755" dy="17">+ outbox</tspan><tspan class="sub" x="755" dy="16">PostgreSQL</tspan></text>
+      </g>
+      <g class="node" data-node="queues" tabindex="0" role="button" aria-label="Event hub and queues">
+        <rect x="845" y="280" width="110" height="80"/><text x="900" y="312">Event Hubs<tspan x="900" dy="17">+ queues</tspan><tspan class="sub" x="900" dy="16">fan-out</tspan></text>
+      </g>
+      <g class="node" data-node="restaurant" tabindex="0" role="button" aria-label="Restaurant service and kitchen">
+        <rect x="870" y="85" width="110" height="85"/><text x="925" y="119">Restaurant<tspan x="925" dy="17">+ kitchen</tspan><tspan class="sub" x="925" dy="16">90 s lease</tspan></text>
+      </g>
+      <g class="node" data-node="dispatch" tabindex="0" role="button" aria-label="Dispatch service">
+        <rect x="645" y="85" width="0" height="0" opacity="0"/><text x="700" y="100" opacity="0">.</text>
+      </g>
+      <g class="node" data-node="geo" tabindex="0" role="button" aria-label="Geo index and ETA">
+        <rect x="520" y="250" width="110" height="80"/><text x="575" y="282">Geo + ETA<tspan x="575" dy="17">grid index</tspan><tspan class="sub" x="575" dy="16">O(1) upsert</tspan></text>
+      </g>
+      <g class="node" data-node="courier" tabindex="0" role="button" aria-label="Courier app">
+        <rect x="355" y="250" width="110" height="80"/><text x="410" y="282">Courier<tspan x="410" dy="17">app</tspan><tspan class="sub" x="410" dy="16">offer · GPS</tspan></text>
+      </g>
+      <g class="node" data-node="redis" tabindex="0" role="button" aria-label="Redis live state">
+        <rect x="405" y="490" width="110" height="80"/><text x="460" y="522">Redis<tspan x="460" dy="17">live state</tspan><tspan class="sub" x="460" dy="16">fix · lease</tspan></text>
+      </g>
+      <g class="node" data-node="tracking" tabindex="0" role="button" aria-label="Tracking gateway">
+        <rect x="550" y="490" width="110" height="80"/><text x="605" y="522">Tracking<tspan x="605" dy="17">gateway</tspan><tspan class="sub" x="605" dy="16">WebSocket</tspan></text>
+      </g>
+      <g class="node" data-node="payment" tabindex="0" role="button" aria-label="Payment service">
+        <rect x="835" y="435" width="110" height="80"/><text x="890" y="467">Payments<tspan x="890" dy="17">authorize</tspan><tspan class="sub" x="890" dy="16">capture later</tspan></text>
+      </g>
+      <g class="node" data-node="telemetry" tabindex="0" role="button" aria-label="Global telemetry and dashboard">
+        <rect x="1010" y="490" width="120" height="80"/><text x="1070" y="522">Global<tspan x="1070" dy="17">dashboard</tspan><tspan class="sub" x="1070" dy="16">1 s rollup</tspan></text>
+      </g>
+      <g class="node" data-node="region" tabindex="0" role="button" aria-label="Paired region">
+        <rect x="245" y="525" width="110" height="80"/><text x="300" y="557">Paired<tspan x="300" dy="17">region</tspan><tspan class="sub" x="300" dy="16">promotion</tspan></text>
+      </g>
+    </svg>
+    <div class="zoom-hint">Select a scenario or click any component for its role. Dispatch sits inside the order path — its node is the Order service box above.</div>
+  </main>
+  <aside id="details" aria-label="Scenario and component details">
+    <div class="details-grid">
+      <section class="card" aria-live="polite">
+        <div class="step-head"><span id="scenarioName">Place an order</span><b id="counterDetail">1 / 6</b></div>
+        <h2 id="stepTitle">Customer taps Place order</h2>
+        <p id="stepText"></p>
+        <div class="chips" id="stepChips"></div>
+      </section>
+      <section class="card">
+        <p class="eyebrow">Selected component</p>
+        <h2 id="nodeTitle">Front Door + WAF</h2>
+        <p class="node-info" id="nodeRole"></p>
+        <dl><dt>Azure</dt><dd id="nodeAzure"></dd><dt>Failure rule</dt><dd id="nodeFailure"></dd><dt>Data</dt><dd id="nodeData"></dd></dl>
+      </section>
+    </div>
+    <section class="capacity">
+      <p class="eyebrow">Capacity sandbox · model only</p>
+      <label for="rate"><span>Peak placements per second</span><output id="rateOut" for="rate">4,500/s</output></label>
+      <input id="rate" type="range" min="500" max="12000" step="250" value="4500">
+      <div class="capacity-result"><span>Location writes (@4 s fixes, 78 couriers per order/min)</span><b id="locOut">—</b></div>
+      <div class="capacity-result"><span>Design envelope</span><b id="budgetState">within 6,000/s</b></div>
+      <p class="intro" style="margin:10px 0 0">Planning illustration from system-design.md §3. Excludes browse reads and payment volume.</p>
+    </section>
+  </aside>
+</div>
+<footer class="footer"><span>Design point: 500M registered · 40M orders/peak day · 350k couriers online. Acceptance ≠ capture; latest fix ≠ history.</span><span><a href="./">Open the lab</a> · <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/food-delivery/system-design.md">System design</a> · <a href="https://github.com/abasetozephyr/system-design-azure/blob/main/food-delivery/azure-deployment-design.md">Azure design</a></span></footer>
+<script>
+(() => {
+  const nodeInfo = {
+    caller:{name:'Customer app',role:'Browses cached menus, places orders with an idempotency key, and watches courier + order state live.',azure:'Mobile/web clients behind Front Door.',failure:'Retries are safe: the same idempotency key returns the same order.',data:'Cart, address reference, idempotency key per checkout attempt.'},
+    edge:{name:'Front Door + WAF',role:'Terminates TLS, geo-routes to the nearest healthy pod, applies bot/WAF rules.',azure:'Azure Front Door Premium + WAF.',failure:'Health probes shift traffic to the paired region within a minute.',data:'TLS + routing signals; no order PII at the edge.'},
+    api:{name:'APIM + gateway',role:'Validates per-actor JWT scope, rate-limits per user, stamps idempotency keys.',azure:'API Management in front of AKS / Container Apps.',failure:'Shed browse personalization first; placement is shed last (202 + queue).',data:'Idempotency key, user ID, request hash.'},
+    order:{name:'Order service (+ dispatch)',role:'Owns the state machine; one transaction writes order + outbox. Dispatch rounds run here per city cell every 3–5 s.',azure:'AKS services; PostgreSQL Flexible Server ledger (zone HA).',failure:'Version CAS: exactly one racer wins a transition; losers re-read and no-op.',data:'Order row (state, version), OrderLines with price snapshots, outbox event.'},
+    ledger:{name:'Order ledger + outbox',role:'The durable acceptance boundary. Nothing is promised to the customer before this commit.',azure:'Azure PostgreSQL Flexible Server, sharded by city cell.',failure:'RPO 0 in region; async replication RPO ≤5 s to the pair.',data:'Order + payment intent + outbox in a single transaction.'},
+    queues:{name:'Event Hubs + queues',role:'Durable fan-out of order events to restaurant, dispatch, notifications, payments and analytics — each at its own pace.',azure:'Event Hubs (partitions per city cell) + Service Bus for commands.',failure:'Consumers are idempotent on the stable event ID; DLQ isolates poison events.',data:'Small immutable event envelopes with order ID + version.'},
+    restaurant:{name:'Restaurant + kitchen',role:'Accept/reject inside a 90 s lease; kitchen queue position drives the prep ETA.',azure:'AKS service; tablet clients via Front Door.',failure:'Silence past 90 s → auto-cancel path releases the payment hold.',data:'Kitchen ticket, promised slot, EWMA seconds-per-ticket.'},
+    courier:{name:'Courier app',role:'Receives offers, accepts under a 120 s lease, posts GPS every ~4 s while delivering.',azure:'Native apps; ingest via Front Door → location service.',failure:'No-show → lease expires → order re-enters the dispatch pool automatically.',data:'Fixes (lat/lng/speed/heading/ts), acceptance responses.'},
+    geo:{name:'Geo + ETA',role:'Uniform-grid courier index (O(1) upsert, ring search) plus road-graph travel times.',azure:'Redis GEO structures; Azure Maps for the long tail.',failure:'Live traffic factors re-weight edges; ETAs move before couriers are late.',data:'Cell → courier set; latest fix per courier.'},
+    redis:{name:'Redis live state',role:'Latest fix wins (TTL 30 s), dispatch leases, menu cache, kitchen queues, idempotency keys (24 h).',azure:'Azure Cache for Redis (clustered) per pod.',failure:'Cell loss rebuilds the grid from re-registrations + the Event Hubs fix stream.',data:'courier:{id}:fix, lease:order:{id}, menu:{restaurantId}.'},
+    tracking:{name:'Tracking gateway',role:'WebSocket fan-out of fixes + state changes to watchers of an order, throttled per watcher.',azure:'Web PubSub, or WS gateway on AKS fed by Redis pub/sub.',failure:'Socket loss degrades to last-known position; the stream is never the truth.',data:'order:{id} topic, watcher leases.'},
+    payment:{name:'Payments',role:'Authorize at placement, capture at delivery, void on rejection. Idempotent webhooks.',azure:'Isolated AKS namespace; provider tokenization keeps PCI scope tiny.',failure:'Lost webhook → reconciler replays by provider event ID; ledger is truth.',data:'Payment intent, provider event IDs, ledger entries.'},
+    telemetry:{name:'Global dashboard',role:'Each region emits 1 s aggregates; the centre sums them exactly into one live ops view.',azure:'Event Hubs → Stream Analytics → Cosmos counters → Web PubSub.',failure:'Down region reads zero with a badge; survivors absorb its share.',data:'Aggregates only — raw order PII never leaves its region.'},
+    region:{name:'Paired region',role:'Hot standby pod with replicated ledger and rebuilt ephemeral state; promotion is a tested runbook.',azure:'Paired Azure region (e.g. West Europe ↔ North Europe).',failure:'Fence old writers first — no split-brain order ownership.',data:'Replicated ledger (RPO ≤5 s), region-scoped ownership leases.'}
+  };
+  const scenarios = {
+    order:{title:'Place an order',summary:'Idempotent placement, durable commit, async fan-out.',path:['caller','edge','api','order','ledger','queues','restaurant','payment'],steps:[
+      ['Customer taps Place order','The app sends the cart and one idempotency key per checkout attempt. Double-taps and retries reuse the key.',['idempotency key','double-tap safe']],
+      ['Nearest healthy pod','Front Door routes by latency + health. The user never picks a region; residency is enforced at the edge.',['geo-routing','WAF']],
+      ['Gateway stamps and limits','APIM validates the customer JWT, applies per-user quotas, and checks the idempotency key in Redis.',['JWT scope','rate limit']],
+      ['One transaction commits','Order row (placed, v1) + payment intent + outbox event commit together in PostgreSQL. That commit is the order.',['order + outbox','≤800 ms p95']],
+      ['Fan-out happens async','The outbox relay publishes to Event Hubs: restaurant push, pricing, analytics — each consumer at-least-once, deduped by event ID.',['at-least-once','dedup on ID']],
+      ['Authorize, don\'t capture','Money is held. Rejection or cancellation releases the hold — the customer is never charged for unaccepted food.',['hold ≠ charge','void on reject']]
+    ]},
+    rush:{title:'Dinner-rush dispatch',summary:'Batched rounds beat nearest-courier at 19:30.',path:['restaurant','queues','order','geo','courier','redis'],steps:[
+      ['Food becomes ready','The kitchen marks tickets ready; dispatch rounds open per city cell every 3–5 s.',['round window','per-cell shard']],
+      ['Candidates from the grid','The uniform grid returns the top-K couriers near each restaurant: O(1) upserts keep it current at ~88k fixes/s.',['ring search','K≈8']],
+      ['One shared cost matrix','ETA-to-restaurant, wait time, acceptance and fairness price every pair once.',['same matrix','all strategies']],
+      ['Batched greedy assigns','Globally cheapest feasible pair first, repeatedly — arrival order cannot starve the tenth order.',['O(P log P)','fair']]
+      ,['Lease makes it exclusive','Assignment writes a 120 s lease (Redis SET NX + DB unique). One courier, one order — enforced twice.',['lease','no double-book']],
+      ['Courier gets the offer','Push with pickup ETA and payout. Declines wait for the next round, not an error page.',['offer','decline = next round']]
+    ]},
+    reject:{title:'Restaurant never accepts',summary:'The 90 s lease protects the customer\'s money and time.',path:['caller','edge','api','order','ledger','queues','restaurant','payment'],steps:[
+      ['Order placed, hold taken','Placement commits and the payment is authorized (held, not captured). The kitchen ticket is pushed.',['commit first','hold placed']],
+      ['90 seconds of silence','The acceptance lease ticks down. The customer sees “waiting for ${'restaurant'}…” with the deadline honest on screen.',['90 s lease','visible timer']],
+      ['Lease expires → auto-cancel','The state machine takes PLACED → CANCELLED with a compensating outbox event. No human needed.',['CAS transition','compensating event']],
+      ['Hold released, re-order offered','The payment hold is voided and the customer is offered the next-nearest equivalent restaurant in one tap.',['void','one-tap reorder']],
+      ['Nothing to reconcile','Because capture never happened, there is no refund race. The ledger shows authorize → void, cleanly.',['no refund race']]
+    ]},
+    tracking:{title:'Live tracking',summary:'Latest fix in Redis; full history in the lake.',path:['courier','geo','redis','tracking','caller'],steps:[
+      ['GPS every ~4 seconds','The courier app batches fixes while delivering; parked couriers throttle to 60 s (battery + write load).',['adaptive cadence','batched']],
+      ['Latest fix overwrites','Ingest writes courier:{id}:fix (TTL 30 s) and appends the fix to Event Hubs for disputes + ETA training.',['latest-only','stream archived']],
+      ['Gateway fans out','Customer and restaurant watchers subscribe to order:{id}; updates throttle to ~1 per 2 s per watcher.',['WebSocket','throttled']],
+      ['ETA converges','Prep remaining + routed travel recompute per fix — the promise tightens instead of jumping.',['prep + travel','live traffic']]
+    ]},
+    decline:{title:'Courier declines / no-show',summary:'Lease expiry returns the order to the pool — automatically.',path:['order','geo','courier','redis','tracking'],steps:[
+      ['Offer declined or unanswered','The lease counts down 120 s. The customer still sees “finding your courier” — never a fake assignment.',['honest state','no fake ETA']],
+      ['Lease expires','The SET NX key lapses; the DB constraint frees the pair. The order is simply pending again.',['expiry','no cleanup job']],
+      ['Next round re-offers','The next batched round prices fresh candidates — including couriers who just freed up nearby.',['next round ≤5 s']],
+      ['Food-held escalation','Past ~10 min ready-but-uncollected, support is paged with the full fix trail attached.',['support page','audit trail']]
+    ]},
+    failover:{title:'Region fails at 19:30',summary:'Fence, shift, reconcile, replay — in that order.',path:['edge','region','ledger','queues','telemetry'],steps:[
+      ['Probes agree: pod down','Synthetic orders + origin health fail together — not one noisy signal.',['synthetic checks','scope = region']],
+      ['Fence old writers','The failed pod\'s ledger lease is revoked first, so split-brain order ownership cannot form.',['writer lease','fencing']],
+      ['Ingress shifts to the pair','Front Door routes once the pair\'s API, queues and replicas report healthy within the declared RPO (≈5 s).',['health routing','RPO ≤5 s']],
+      ['Ephemeral state rebuilds','Redis grids are rebuilt from courier re-registrations; menus warm from the replica. Orders resume from the ledger.',['rebuild, don\'t restore','ledger is truth']],
+      ['Dashboard tells the truth','The down region reads zero with a badge; survivors absorb its share; burn-rate alerts fire on the same aggregates.',['1 s aggregates','exact rollup']]
+    ]}
+  };
+  const list = document.getElementById('scenarioList');
+  const edges = [...document.querySelectorAll('.edge[data-from]')];
+  const nodes = [...document.querySelectorAll('.node[data-node]')];
+  let activeKey = 'order'; let stepIndex = 0; let selectedNode = 'edge'; let timer = null;
+  Object.entries(scenarios).forEach(([key, scenario]) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'scenario'; button.dataset.key = key;
+    const title = document.createElement('strong'); title.textContent = scenario.title;
+    const summary = document.createElement('span'); summary.textContent = scenario.summary;
+    button.append(title, summary);
+    button.addEventListener('click', () => selectScenario(key));
+    list.append(button);
+  });
+  function current(){ return scenarios[activeKey]; }
+  function selectScenario(key){ stop(); activeKey = key; stepIndex = 0; render(); }
+  function selectNode(id){ selectedNode = id; renderNode(); render(); }
+  function renderNode(){
+    const item = nodeInfo[selectedNode]; if(!item) return;
+    document.getElementById('nodeTitle').textContent = item.name;
+    document.getElementById('nodeRole').textContent = item.role;
+    document.getElementById('nodeAzure').textContent = item.azure;
+    document.getElementById('nodeFailure').textContent = item.failure;
+    document.getElementById('nodeData').textContent = item.data;
+  }
+  function render(){
+    const scenario = current(); const step = scenario.steps[stepIndex];
+    const activePath = new Set(scenario.path);
+    document.getElementById('scenarioName').textContent = scenario.title;
+    document.getElementById('counter').textContent = `${stepIndex+1} / ${scenario.steps.length}`;
+    document.getElementById('counterDetail').textContent = `${stepIndex+1} / ${scenario.steps.length}`;
+    document.getElementById('stepTitle').textContent = step[0];
+    document.getElementById('stepText').textContent = step[1];
+    document.getElementById('stepChips').replaceChildren(...step[2].map((t)=>{ const c=document.createElement('span'); c.className='chip'; c.textContent=t; return c; }));
+    document.querySelectorAll('.scenario').forEach((b)=>b.classList.toggle('active', b.dataset.key===activeKey));
+    const seen = new Set(); const visible = Math.ceil(((stepIndex+1)/scenario.steps.length)*scenario.path.length);
+    scenario.path.slice(0, visible).forEach((id)=>seen.add(id));
+    nodes.forEach((node)=>{ const id=node.dataset.node; node.classList.toggle('dim', !activePath.has(id)); node.classList.toggle('active', seen.has(id)); node.classList.toggle('selected', id===selectedNode); });
+    edges.forEach((edge)=>{ const from=edge.dataset.from, to=edge.dataset.to; const active = activePath.has(from)&&activePath.has(to)&&seen.has(from)&&seen.has(to); edge.classList.toggle('active', active); edge.classList.toggle('flow', active); });
+    document.getElementById('play').textContent = timer ? 'Pause' : 'Play';
+    document.getElementById('play').setAttribute('aria-pressed', String(Boolean(timer)));
+    renderNode();
+  }
+  function stop(){ if(timer) window.clearInterval(timer); timer=null; }
+  function next(){ if(stepIndex < current().steps.length-1){ stepIndex+=1; render(); } else stop(); }
+  document.getElementById('restart').addEventListener('click', ()=>{ stop(); stepIndex=0; render(); });
+  document.getElementById('prev').addEventListener('click', ()=>{ stop(); stepIndex=Math.max(0, stepIndex-1); render(); });
+  document.getElementById('next').addEventListener('click', ()=>{ stop(); next(); render(); });
+  document.getElementById('play').addEventListener('click', ()=>{
+    if(timer){ stop(); render(); return; }
+    if(stepIndex >= current().steps.length-1) stepIndex=0;
+    render(); timer = window.setInterval(()=>{ if(stepIndex >= current().steps.length-1){ stop(); render(); return; } stepIndex+=1; render(); }, 1800); render();
+  });
+  nodes.forEach((node)=>{ node.addEventListener('click', ()=>selectNode(node.dataset.node)); node.addEventListener('keydown', (e)=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); selectNode(node.dataset.node); } }); });
+  document.addEventListener('keydown', (e)=>{ if(['INPUT','BUTTON','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) return; if(e.key==='ArrowRight'){ stop(); next(); render(); } if(e.key==='ArrowLeft'){ stop(); stepIndex=Math.max(0,stepIndex-1); render(); } });
+  const rate = document.getElementById('rate'); const rateOut = document.getElementById('rateOut');
+  function updateCapacity(){
+    const v = Number(rate.value);
+    rateOut.textContent = `${v.toLocaleString('en-US')}/s`;
+    const couriersOnline = Math.round(v * 78);
+    document.getElementById('locOut').textContent = `${Math.round(couriersOnline/4).toLocaleString('en-US')}/s`;
+    const fits = v <= 6000;
+    const b = document.getElementById('budgetState');
+    b.textContent = fits ? 'within 6,000/s' : 'over envelope — split hot city';
+    b.style.color = fits ? 'var(--green)' : 'var(--red)';
+  }
+  rate.addEventListener('input', updateCapacity);
+  render(); updateCapacity();
+})();
+</script>
+</body>
+</html>
