@@ -1,6 +1,6 @@
 # system-design-azure
 
-System design walkthroughs with interactive diagrams for the Azure services that run them, and five runnable labs.
+System design walkthroughs with interactive diagrams for the Azure services that run them, and seven runnable labs.
 
 ## Contents
 
@@ -15,6 +15,7 @@ System design walkthroughs with interactive diagrams for the Azure services that
 | [notification-system](notification-system) | A notification platform for 150M users and 4B events/day: hybrid fan-out, consent and quiet hours, priority queues, idempotent delivery, provider quotas and outage recovery, with Java internals, an Azure deployment design and a live TypeScript lab. Open the [kit](notification-system/README.md), the [system design](notification-system/system-design.md), the [Java internals](notification-system/internals.md), the [Azure design](notification-system/azure-deployment-design.md), the [lab](notification-system/), or the [interactive flow](notification-system/azure-notification-flow.html). |
 | [license-switching](license-switching) | A licence that changes while the software runs: free, read and full tiers, a server-signed Ed25519 lease with a heartbeat, a per-call gate over one immutable snapshot, and a write ticket that re-checks at commit. Complete Java 17 reference implementation, the corner cases, the scale story to ten million copies, the Azure component choices and sizing, and an interactive state machine. Open the [kit](license-switching/README.md), the [design](license-switching/system-design.md), the [Java internals](license-switching/internals.md), the [Azure deployment design](license-switching/azure-deployment-design.md), or the [explainer](license-switching/). |
 | [food-delivery](food-delivery) | A DoorDash/Swiggy-class platform for 500M registered users and 40M orders on a peak day: idempotent order placement with the transactional outbox, the order state machine, kitchen queues, batched courier dispatch over a uniform geo-grid, live tracking, payments, the failure catalogue — plus a simulated live global operations dashboard, Java internals ([`FoodDeliveryEngine.java`](food-delivery/FoodDeliveryEngine.java)), the Azure geo-pod deployment with the one-dashboard telemetry pipeline, and an interactive lab. Open the [kit](food-delivery/README.md), the [design](food-delivery/system-design.md), the [lab](food-delivery/), or the [interactive flow](food-delivery/azure-food-flow.html). |
+| [live-streaming](live-streaming) | Global streaming from camera to CDN, with separate billion-viewer and billion-broadcaster models, Java timing-wheel and leaderboard internals, an exact global dashboard simulator, and a staged Azure deployment guide. Open the [kit](live-streaming/README.md) or the [lab](live-streaming/). |
 
 ## The published site
 
@@ -45,6 +46,7 @@ Pages rebuilds the site from `gh-pages` in about a minute. Use **Settings → Pa
 | Runtime licence switching | `/license-switching/` |
 | Food delivery lab | `/food-delivery/` |
 | Food delivery request flow | `/food-delivery/azure-food-flow.html` |
+| Global live streaming lab | `/live-streaming/` |
 | Realtime leaderboard flow | `/realtime-gaming-leaderboard/azure-request-flow.html` |
 | Listen | `/listen/` |
 
@@ -59,7 +61,7 @@ The design docs are also narrated: one episode per chapter, the prose as written
 
 ## The labs
 
-The repository root builds the whole static site: the landing page, all five labs and the five interactive flow pages. The counter lab also keeps its own `package.json` and Vite config, so it still runs on its own.
+The repository root builds the whole static site: the landing page, the runnable labs and the interactive flow pages. The counter lab also keeps its own `package.json` and Vite config, so it still runs on its own.
 
 `rate-limiter/simulator` is a Vite + React + TypeScript app: the full request path (WAF → gateway → limiter → Redis → origin) with the real response headers at each hop, fault injection, live charts and six challenges checked against the running fleet.
 
