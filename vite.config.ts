@@ -21,6 +21,7 @@ export default defineConfig({
         notificationSystem: 'notification-system/index.html',
         licenseSwitching: 'license-switching/index.html',
         foodDelivery: 'food-delivery/index.html',
+        liveStreaming: 'live-streaming/index.html',
         rateLimiterFlow: 'rate-limiter/azure-rate-limiter-flow.html',
         inventoryFlow: 'flash-sale-inventory/azure-inventory-flow.html',
         leaderboardFlow: 'realtime-gaming-leaderboard/azure-request-flow.html',

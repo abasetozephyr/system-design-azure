@@ -19,6 +19,7 @@
     "ride-hailing/lab/src",
     "distributed-counter-lab/src",
     "notification-system/lab/src",
+    "live-streaming/lab/src",
     "vite.config.ts"
   ]
 }

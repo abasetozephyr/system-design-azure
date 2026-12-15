@@ -1,0 +1,36 @@
+name: Live streaming lab checks
+
+on:
+  pull_request:
+    paths:
+      - 'live-streaming/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+      - 'package*.json'
+      - '.github/workflows/live-streaming-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx --no-install vitest run live-streaming/lab/src
+      - run: java live-streaming/LiveStreamingEngine.java
+      - run: npm run build
+      - name: Check the built entry and assets at both hosting prefixes
+        run: node live-streaming/check-build.mjs

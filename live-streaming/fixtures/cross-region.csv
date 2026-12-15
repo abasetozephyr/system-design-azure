@@ -1,0 +1,9 @@
+# region,stream-prefix,account-prefix,stream-count,viewers-per-stream
+us,local-us-,owner-us-,60,11
+eu,local-eu-,owner-eu-,60,11
+au,local-au-,owner-au-,60,11
+us,cross-,shared-,1,10
+eu,cross-,shared-,1,10
+au,cross-,shared-,1,10
+us,second-,shared-,1,8
+eu,second-,shared-,1,8
