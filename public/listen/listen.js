@@ -49,7 +49,8 @@ async function boot() {
   bindTransport();
   bindMediaSession();
   restoreSpeed();
-  $('feed').href = feedUrl.href;
+  const feed = $('feed');
+  if (feed) feed.href = feedUrl.href;
 
   let manifest;
   try {
